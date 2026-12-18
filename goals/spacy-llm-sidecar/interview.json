@@ -1,0 +1,118 @@
+{
+  "stage": "interview",
+  "title": "spacy-llm in the spaCy sidecar",
+  "goalSlug": "spacy-llm-sidecar",
+  "questions": [
+    {
+      "id": "tasks",
+      "prompt": "Which spacy-llm tasks should the sidecar support initially?",
+      "description": "The sidecar currently only does deterministic syntactic parsing (lemma/pos/dep/morph -> SyntacticClause). spacy-llm tasks are the LLM actions it could also run.",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "Start with the raw-prompt task (proves the end-to-end plumbing with maximum flexibility, mirroring how SFL::LLM::Signatures is used) plus NER (a well-trodden built-in task that could feed ideational payloads).",
+      "recommendedOptionIds": ["raw", "ner"],
+      "options": [
+        { "id": "raw", "label": "Raw prompt (spacy.RawPrompt.v1)" },
+        { "id": "ner", "label": "NER" },
+        { "id": "spancat", "label": "Span categorization" },
+        { "id": "rel", "label": "Relationship extraction" },
+        { "id": "textcat", "label": "Text classification" },
+        { "id": "lemma", "label": "Lemmatization" },
+        { "id": "sentiment", "label": "Sentiment analysis" },
+        { "id": "summarization", "label": "Summarization" }
+      ],
+      "required": true
+    },
+    {
+      "id": "protocol",
+      "prompt": "How should LLM results travel from the sidecar back to Ruby?",
+      "description": "The boundary today is a stdio JSONL pipe: Ruby sends {id, text, section_id}, sidecar replies with clause hashes; startup handshake is {type: ready}.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Add a new JSONL message type (e.g. {type: llm_annotations, ...}) alongside the existing ready/clauses messages, so the existing SyntacticClause schema and its specs stay untouched.",
+      "recommendedOptionIds": ["new_message_type"],
+      "options": [
+        { "id": "new_message_type", "label": "New JSONL message type" },
+        { "id": "extend_clauses", "label": "Optional LLM fields on existing clause hashes" },
+        { "id": "separate_process", "label": "Separate second sidecar process" },
+        { "id": "http", "label": "Move sidecar to HTTP (drop stdio)" }
+      ],
+      "required": true
+    },
+    {
+      "id": "backend",
+      "prompt": "Which LLM backend should the sidecar call?",
+      "description": "sfl-engine already runs Mistral elsewhere (.mistral/agent/sfl_gate) and resolves task models via Boot::TaskModelResolver (env -> task_models row -> default).",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "An OpenAI-compatible REST endpoint (base URL + key + model name configurable), defaulting to the model resolved by the existing task_models catalog. Risk to verify in the plan: spacy-llm's built-in REST registries may need the LangChain backend or a custom registry for a non-OpenAI base URL.",
+      "recommendedOptionIds": ["openai_compatible"],
+      "options": [
+        { "id": "openai_compatible", "label": "OpenAI-compatible REST (incl. OpenRouter/Mistral endpoints)" },
+        { "id": "mistral", "label": "Mistral API (align with .mistral/agent)" },
+        { "id": "anthropic", "label": "Anthropic" },
+        { "id": "local_hf", "label": "Local Hugging Face model" },
+        { "id": "config_driven", "label": "Any backend via spacy-llm config.cfg" }
+      ],
+      "required": true
+    },
+    {
+      "id": "failure_mode",
+      "prompt": "What should happen when an LLM call fails or times out?",
+      "description": "The Ruby side already has exactly one crash-and-replay on transport failure; a raised error inside the sidecar would trigger a full subprocess restart.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Degrade: log the failure and return the deterministic syntactic parse only (mirrors SFL::LLM::Degradation), with a strict flag that turns failures into errors for CI/testing.",
+      "recommendedOptionIds": ["degrade"],
+      "options": [
+        { "id": "degrade", "label": "Degrade to deterministic-only, log warning" },
+        { "id": "strict", "label": "Fail the run (raise SidecarError)" },
+        { "id": "partial", "label": "Return partial results with error detail in the message" }
+      ],
+      "required": true
+    },
+    {
+      "id": "config_path",
+      "prompt": "Where should API keys and model selection come from?",
+      "description": "Convention: only SFL::Boot reads ENV on the Ruby side; it merges pass1_env into the sidecar subprocess environment today.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Ruby Boot resolves model + credentials and passes them to the subprocess via the existing pass1_env merge; the sidecar reads only its process environment (keeps the Boot-only-ENV-reads convention intact).",
+      "recommendedOptionIds": ["boot_env"],
+      "options": [
+        { "id": "boot_env", "label": "Boot passes env to subprocess (recommended)" },
+        { "id": "sidecar_env", "label": "Sidecar reads its own env/config file" },
+        { "id": "config_file", "label": "spacy-llm config.cfg + secrets file" }
+      ],
+      "required": true
+    },
+    {
+      "id": "scope",
+      "prompt": "What's in scope vs out of scope?",
+      "description": "Select everything that belongs in this goal package.",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "In: sidecar Python integration, dependency pinning (setup-python/Dockerfile), Ruby-side handling of the new message type, specs. Out: prompt-response caching, refactoring SFL::LLM engine, new Ruby Ports.",
+      "recommendedOptionIds": ["sidecar_py", "deps", "ruby_protocol", "specs"],
+      "options": [
+        { "id": "sidecar_py", "label": "spacy-llm integration in sidecar/spacy_sidecar.py" },
+        { "id": "deps", "label": "Pin spacy-llm in setup-python/Dockerfile" },
+        { "id": "ruby_protocol", "label": "Ruby-side handling of the new message type" },
+        { "id": "specs", "label": "RSpec specs + feature file" },
+        { "id": "caching", "label": "Prompt-response caching" },
+        { "id": "ruby_ports", "label": "New Ruby Ports/annotation surface" },
+        { "id": "llm_refactor", "label": "Refactor SFL::LLM engine" }
+      ],
+      "required": true
+    },
+    {
+      "id": "success",
+      "prompt": "What does done look like?",
+      "description": "How will we verify this goal is complete.",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "bundle exec rake green (RSpec + RuboCop + Zeitwerk) plus a cucumber feature file describing the LLM-annotated sidecar flow, matching the repo's acceptance-scenario convention.",
+      "recommendedOptionIds": ["rake_green", "feature_file"],
+      "options": [
+        { "id": "rake_green", "label": "bundle exec rake green" },
+        { "id": "feature_file", "label": "New features/*.feature acceptance scenario" },
+        { "id": "manual_demo", "label": "Manual demo run with a live LLM key" },
+        { "id": "qa_procedure", "label": "Update features/qa-procedure.md" }
+      ],
+      "required": true
+    }
+  ]
+}

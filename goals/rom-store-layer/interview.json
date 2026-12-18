@@ -1,0 +1,110 @@
+{
+  "stage": "interview",
+  "title": "ROM schemas, relations, and repositories for the store layer",
+  "goalSlug": "rom-store-layer",
+  "questions": [
+    {
+      "id": "strategy",
+      "prompt": "How should the replacement roll out?",
+      "description": "There are 16 files in lib/sfl/store/; repos are constructed ad-hoc at call sites (e.g. Store::PgRunRepository.new(boot_result.db)).",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Incremental: migrate one repository at a time behind its existing call sites, keeping bundle exec rake green after every step.",
+      "recommendedOptionIds": ["incremental"],
+      "options": [
+        { "id": "incremental", "label": "One repo at a time, green after each" },
+        { "id": "big_bang", "label": "Rewrite all repos in one branch, then fix" },
+        { "id": "strangler", "label": "ROM behind a parallel adapter, swap call sites later" }
+      ],
+      "required": true
+    },
+    {
+      "id": "scope",
+      "prompt": "Which store files are in scope?",
+      "description": "Not every file in lib/sfl/store/ is a repository: clause_filters, collection_purger, embedding_redriver, database, error are support code; clause_store/embedding_store/hybrid_retriever/browse_source/section_registry are stores/sources, not repositories.",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "The 9 Pg*Repository classes (annotation_review, collection, document, ingest_review, model, review_queue, run, section, graph) plus the ROM setup wiring; the large non-repository stores (clause_store 355 lines, embedding_store, hybrid_retriever, browse_source, section_registry) stay on hand-rolled Sequel for now as a possible phase 2.",
+      "recommendedOptionIds": ["repos_9", "rom_wiring"],
+      "options": [
+        { "id": "repos_9", "label": "The 9 Pg*Repository classes" },
+        { "id": "rom_wiring", "label": "ROM container/setup wiring (Store + Boot)" },
+        { "id": "clause_store", "label": "PgClauseStore (355 lines)" },
+        { "id": "other_stores", "label": "embedding_store / hybrid_retriever / browse_source / section_registry" },
+        { "id": "support_files", "label": "clause_filters / collection_purger / embedding_redriver" },
+        { "id": "database_rb", "label": "Rework Store::Database connection handling" }
+      ],
+      "required": true
+    },
+    {
+      "id": "api_contract",
+      "prompt": "What public API should the ROM repositories keep?",
+      "description": "Current repos take a Sequel::Database and return plain Hashes; specs mirror lib paths and many call sites consume the hashes directly.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Keep the plain-Hash contract (ROM relations mapped to hashes), so call sites and existing specs stay unchanged; the migration becomes an internal rewrite.",
+      "recommendedOptionIds": ["keep_hashes"],
+      "options": [
+        { "id": "keep_hashes", "label": "Plain Hashes (call sites/specs unchanged)" },
+        { "id": "entities", "label": "ROM entities/structs (update call sites)" },
+        { "id": "mixed", "label": "Hashes for reads, changesets for writes" }
+      ],
+      "required": true
+    },
+    {
+      "id": "schema_style",
+      "prompt": "How should ROM schemas be defined?",
+      "description": "20 migrations under db/migrations/ are the source of truth for the schema.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Explicit schema classes with dry-types per table (no runtime inference), so schema drift against migrations shows up in specs.",
+      "recommendedOptionIds": ["explicit"],
+      "options": [
+        { "id": "explicit", "label": "Explicit schema classes with dry-types" },
+        { "id": "inferred", "label": "Infer schema from the database at boot" }
+      ],
+      "required": true
+    },
+    {
+      "id": "wiring",
+      "prompt": "Where should the ROM setup live and how is it injected?",
+      "description": "Today call sites do Store::XRepository.new(boot_result.db) with a Sequel::Database; rom-sql shares that same Sequel database underneath.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Store builds a ROM::Configuration/setup from the existing Sequel db (one shared gateway) and exposes repositories through it; Boot::Result gains the ROM setup alongside db, call-site changes stay minimal.",
+      "recommendedOptionIds": ["store_setup"],
+      "options": [
+        { "id": "store_setup", "label": "Store-owned ROM setup built from the Sequel db" },
+        { "id": "boot_result", "label": "Boot::Result constructs the full ROM container" },
+        { "id": "per_repo", "label": "Each repository builds its own relation from db" }
+      ],
+      "required": true
+    },
+    {
+      "id": "constraints",
+      "prompt": "Which constraints/precedent must hold?",
+      "description": "Repo conventions that constrain the design (select all that apply).",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "All four: rom-sql runs on Sequel so the gem and rubocop-sequel stay; every file under lib/ needs a mirrored spec; Zeitwerk file names must match constants; bundle exec rake must stay green.",
+      "recommendedOptionIds": ["keep_sequel", "spec_mirror", "zeitwerk", "rake_green"],
+      "options": [
+        { "id": "keep_sequel", "label": "Keep sequel gem (rom-sql depends on it)" },
+        { "id": "spec_mirror", "label": "Every lib/ file gets a mirrored spec" },
+        { "id": "zeitwerk", "label": "Zeitwerk naming (file name = constant)" },
+        { "id": "rake_green", "label": "bundle exec rake green at every step" },
+        { "id": "no_env", "label": "Only SFL::Boot reads ENV" }
+      ],
+      "required": true
+    },
+    {
+      "id": "success",
+      "prompt": "What does done look like?",
+      "description": "How will we verify the replacement is complete.",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "bundle exec rake green with all 9 repositories implemented as ROM repositories, and no hand-rolled SQL left in those files.",
+      "recommendedOptionIds": ["rake_green", "no_raw_sql"],
+      "options": [
+        { "id": "rake_green", "label": "bundle exec rake green" },
+        { "id": "no_raw_sql", "label": "No hand-rolled SQL in the 9 repo files" },
+        { "id": "mutation", "label": "Run mutant on the new repositories" },
+        { "id": "bundler_audit", "label": "bundler-audit check passes" }
+      ],
+      "required": true
+    }
+  ]
+}

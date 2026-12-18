@@ -1,0 +1,87 @@
+{
+  "stage": "facts",
+  "title": "ROM schemas, relations, and repositories for the store layer",
+  "goalSlug": "rom-store-layer",
+  "facts": [
+    {
+      "id": "fact-1",
+      "text": "Each of the 9 Pg*Repository classes (annotation_review, collection, document, ingest_review, model, review_queue, run, section, graph) is implemented as a ROM repository.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-2",
+      "text": "The rest of lib/sfl/store/ (PgClauseStore, PgEmbeddingStore, PgHybridRetriever, PgBrowseSource, PgSectionRegistry, clause_filters, collection_purger, embedding_redriver) is reimplemented on ROM relations, leaving no hand-rolled Sequel dataset queries in those files.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-3",
+      "text": "The 9 repository files contain no hand-rolled SQL after the migration.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-4",
+      "text": "ROM repositories return plain Hashes, so existing call sites and specs work unchanged.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-5",
+      "text": "Explicit ROM schema classes with dry-types are defined per table, and a spec checks them against the migrations.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-6",
+      "text": "Boot::Result constructs the full ROM container from the existing Sequel database and exposes it alongside db; Store::Database reworked so ROM shares the single connection (no second pool).",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-7",
+      "text": "The sequel gem stays in the Gemfile (rom-sql depends on it) and rubocop-sequel still applies.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-8",
+      "text": "Migration is incremental: one repository at a time, with bundle exec rake green after every step.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": false,
+      "automatedVerification": false
+    },
+    {
+      "id": "fact-9",
+      "text": "Every new or changed file under lib/ has a mirrored spec, and Zeitwerk file names match constants.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-10",
+      "text": "bundle exec rake (RSpec + RuboCop + Zeitwerk) passes when the migration is complete.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "stage": "facts",
+  "title": "spacy-llm in the spaCy sidecar",
+  "goalSlug": "spacy-llm-sidecar",
+  "facts": [
+    {
+      "id": "fact-1",
+      "text": "The sidecar exposes an HTTP interface instead of the current stdio JSON-lines pipe, and SpacySidecarParser talks to it over HTTP.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-2",
+      "text": "The sidecar exposes a readiness/health endpoint that Ruby waits on with a 30-second startup timeout before sending work.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-3",
+      "text": "The sidecar runs spacy-llm for four tasks: raw prompt, NER, text classification, and relationship extraction.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-4",
+      "text": "The LLM backend is an OpenAI-compatible REST endpoint whose base URL, API key, and model name are configurable (works with OpenRouter/Mistral-style endpoints).",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-5",
+      "text": "When an LLM call fails or times out, the run fails with SidecarError — no silent degradation to deterministic-only output.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-6",
+      "text": "SFL::Boot resolves the model and credentials and passes them to the sidecar subprocess via environment (only SFL::Boot reads ENV).",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-7",
+      "text": "spacy-llm is pinned as a dependency in both bin/setup-python and sidecar/Dockerfile.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-8",
+      "text": "A new Ruby Port defines the sidecar annotation surface, and the SFL::LLM engine is refactored to share task/model configuration with it.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-9",
+      "text": "bundle exec rake (RSpec + RuboCop + Zeitwerk check) passes, with every changed lib/ file having a mirrored spec.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-10",
+      "text": "A new cucumber feature file under features/ describes the LLM-annotated sidecar flow.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": false,
+      "automatedVerification": false
+    }
+  ]
+}
