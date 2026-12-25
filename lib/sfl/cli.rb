@@ -4,7 +4,6 @@ require "optparse"
 require "json"
 require "fileutils"
 require "timeout"
-require "dspy"
 
 module SFL
   # sfl-analyze command line interface. Owns argv parsing, terminal
@@ -366,8 +365,8 @@ module SFL
           warn "[WARN] #{p}: dynamic expansion requires an LLM (omit --pass1-only)"
           next []
         end
-        lm = boot_result.lm_factory.for(:context_synthesis)
-        Analysis::DynamicFormatExpander.expand(p, dest_dir: File.join(options[:output_dir], "_expanded"), lm:,
+        client = boot_result.lm_factory.structured_client_for(:context_synthesis)
+        Analysis::DynamicFormatExpander.expand(p, dest_dir: File.join(options[:output_dir], "_expanded"), client:,
           logger: Boot.logger)
       rescue => e
         warn "[ERROR] #{p}: dynamic expansion failed: #{e.message}"
@@ -457,7 +456,10 @@ module SFL
 
       synthesizer = Retrieval::ContextSynthesizer.new(
         retriever: Store::PgHybridRetriever.new(db: boot_result.db, embedder: boot_result.embedder),
-        lm: boot_result.lm_factory.for(:context_synthesis),
+        synthesizer: LLM::Synthesizers::ContextSynthesizer.new(
+          client: boot_result.lm_factory.structured_client_for(:context_synthesis),
+          instrumenter:
+        ),
         breaker:, instrumenter:, logger:
       )
 
@@ -672,7 +674,9 @@ module SFL
       section_registry = build_section_registry(boot_result, options, logger)
       conversation_engine = build_conversation_engine(boot_result, options, stop_flag, sink:, section_registry:)
       kb_source = build_kb_source(boot_result, options, stop_flag, sink:, section_registry:)
-      loader_drafter = Ingest::LoaderDrafter.new(lm: boot_result.lm_factory.for(:loader_drafting))
+      loader_drafter = Ingest::LoaderDrafter.new(
+        client: boot_result.lm_factory.structured_client_for(:loader_drafting)
+      )
       review_repo = Store::PgIngestReviewRepository.new(boot_result.db)
 
       Ingest::Orchestrator.new(

@@ -2,7 +2,6 @@
 
 require "dotenv"
 require "securerandom"
-require "dspy"
 
 module SFL
   # Composition root: the ONLY place in this codebase that reads ENV (at call
@@ -350,7 +349,7 @@ module SFL
 
       lm_factory = LLM::LMFactory.new(config: llm_config, env:)
       embedder = build_embedder(llm_config, env)
-      classifier = LLM::Classifier.new(lm: lm_factory.for(:ingest_classification))
+      classifier = LLM::Classifier.new(client: lm_factory.structured_client_for(:ingest_classification))
 
       [llm_config, lm_factory, embedder, classifier]
     end

@@ -67,7 +67,11 @@ module SFL
           retriever: Store::PgHybridRetriever.new(db: boot_result.db, embedder: boot_result.embedder),
           synthesizer: Retrieval::ContextSynthesizer.new(
             retriever: Store::PgHybridRetriever.new(db: boot_result.db, embedder: boot_result.embedder),
-            lm: boot_result.lm_factory.for(:context_synthesis), clause_store:, breaker:, instrumenter:, logger:
+            synthesizer: LLM::Synthesizers::ContextSynthesizer.new(
+              client: boot_result.lm_factory.structured_client_for(:context_synthesis),
+              instrumenter:
+            ),
+            clause_store:, breaker:, instrumenter:, logger:
           ),
           clause_store:,
           review_queue_repo: Store::PgReviewQueueRepository.new(boot_result.db),
