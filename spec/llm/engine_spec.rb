@@ -131,20 +131,19 @@ RSpec.describe SFL::LLM::Engine do
   end
 
   describe "#annotate_batch" do
-    it "degrades the batch to fallback, with no retry, when DSPy cannot decode the response (fact 3)" do
-      dspy_error = TypeError.new("no implicit conversion of Float into Hash").tap do |error|
-        error.set_backtrace(["/home/b08x/.rbenv/gems/dspy-0.34.0/lib/dspy/predict.rb:88:in 'call'"])
-      end
-      predictor = instance_double(DSPy::Predict, configure: nil)
-      allow(DSPy::Predict).to receive(:new).and_return(predictor)
-      allow(predictor).to receive(:call).and_raise(dspy_error)
-      batch_clause_annotator = SFL::LLM::Annotators::BatchClauseAnnotator.new(lm: double)
+    it "degrades the batch to fallback, with no retry, on ContractViolation" do
+      violation = SFL::LLM::ContractViolation.new(
+        errors: [{ data_pointer: "/annotations/0/mood", schema_pointer: "/enum", type: "enum", detail: "bad" }],
+        raw_content: "{}"
+      )
+      batch_clause_annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+      allow(batch_clause_annotator).to receive(:call).and_raise(violation)
       engine = described_class.new(clause_annotator: double, batch_clause_annotator:, sleeper: -> (_) {})
 
       results = engine.annotate_batch([[clause, ideational]])
 
       expect(results.first.interpersonal.annotation_source).to eq("fallback")
-      expect(predictor).to have_received(:call).once
+      expect(batch_clause_annotator).to have_received(:call).once
     end
 
     it "does not render the cumulative timing report for every batch" do
@@ -247,7 +246,13 @@ RSpec.describe SFL::LLM::Engine do
           "pass_two batch started", batch_id: a_kind_of(String), size: 1
         )
         expect(logger).to have_received(:info).with(
-          "pass_two batch finished", batch_id: a_kind_of(String), size: 1, latency_ms: a_kind_of(Numeric)
+          "pass_two batch finished",
+          batch_id: a_kind_of(String),
+          size: 1,
+          latency_ms: a_kind_of(Numeric),
+          bisected_chunks: 0,
+          bisection_requests: 0,
+          missing_after_bisection: 0
         )
       end
 
@@ -586,13 +591,12 @@ RSpec.describe SFL::LLM::Engine do
         expect(logged_error_message(adapter_error_with(body))).to include("bad request body")
       end
 
-      it "truncates the body message to about 300 characters" do
+      it "logs the full untruncated provider body message" do
         body = { error: { message: "x" * 1000 } }
 
         message = logged_error_message(adapter_error_with(body))
 
-        expect(message).to include("x" * 300)
-        expect(message).not_to include("x" * 301)
+        expect(message).to include("x" * 1000)
       end
 
       [nil, "plain string", 42, { error: "just a string" }, { unrelated: true }].each do |body|
@@ -650,12 +654,12 @@ RSpec.describe SFL::LLM::Engine do
         described_class.new(clause_annotator: double, batch_clause_annotator: annotator, logger:, batch_size:)
       end
 
-      it "defaults to 40 pairs per request" do
+      it "chunks 41 pairs with the semantic chunker output-token cap (9 clauses per chunk)" do
         engine = described_class.new(clause_annotator: double, batch_clause_annotator: echo_annotator, logger:)
 
         engine.annotate_batch(pairs_of(41))
 
-        expect(calls.map(&:size)).to eq([40, 1])
+        expect(calls.map(&:size)).to eq([9, 9, 9, 9, 5])
       end
 
       { 4 => [4], 5 => [5], 6 => [5, 1], 11 => [5, 5, 1], 10 => [5, 5] }.each do |count, sizes|
@@ -681,7 +685,15 @@ RSpec.describe SFL::LLM::Engine do
         expect(logger).to have_received(:info).with("pass_two batch started", batch_id: a_kind_of(String), size: 3).twice
         expect(logger).to have_received(:info).with("pass_two batch started", batch_id: a_kind_of(String), size: 1).once
         expect(logger).to have_received(:info)
-          .with("pass_two batch finished", batch_id: a_kind_of(String), size: 3, latency_ms: a_kind_of(Numeric)).twice
+          .with(
+            "pass_two batch finished",
+            batch_id: a_kind_of(String),
+            size: 3,
+            latency_ms: a_kind_of(Numeric),
+            bisected_chunks: 0,
+            bisection_requests: 0,
+            missing_after_bisection: 0
+          ).twice
         expect(ids.uniq.size).to eq(3)
       end
 
@@ -706,6 +718,58 @@ RSpec.describe SFL::LLM::Engine do
 
       it "raises ArgumentError for a non-positive batch_size" do
         expect { engine_sized(echo_annotator, batch_size: 0) }.to raise_error(ArgumentError, /batch_size/)
+      end
+
+      it "includes section_id, sentence_index, and parent_clause_id in build_context" do
+        annotator = instance_double(SFL::LLM::Annotators::ClauseAnnotator, call: valid_raw)
+        child_clause = SFL::Core::Types::SyntacticClause.new(
+          id: "c-child", text: "Child.", tokens: [token], root_index: 0,
+          sentence_index: 2, section_id: "doc-9", parent_clause_id: "c-parent"
+        )
+        engine = described_class.new(clause_annotator: annotator, batch_clause_annotator: double)
+
+        engine.annotate(child_clause, ideational)
+
+        expect(annotator).to have_received(:call).with(
+          hash_including(section_id: "doc-9", sentence_index: 2, parent_clause_id: "c-parent")
+        )
+      end
+
+      it "keeps valid returned prefix indices and bisects only missing indices" do
+        seen_texts = []
+        annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+        allow(annotator).to receive(:call) do |contexts, **_kwargs|
+          seen_texts << contexts.map { |c| c[:text] }
+          if contexts.size == 4
+            contexts.first(2).map { |c| valid_raw.merge(index: c[:index], topical_theme: c[:text]) }
+          else
+            contexts.map { |c| valid_raw.merge(index: c[:index], topical_theme: c[:text]) }
+          end
+        end
+
+        results = engine_sized(annotator, batch_size: 4).annotate_batch(pairs_of(4))
+
+        expect(seen_texts).to eq([%w[t0 t1 t2 t3], %w[t2], %w[t3]])
+        expect(results.map { |r| r.textual.topical_theme }).to eq(%w[t0 t1 t2 t3])
+        expect(results.map { |r| r.interpersonal.annotation_source }).to all(eq("llm"))
+        expect(logger).to have_received(:info).with(
+          "pass_two batch finished",
+          hash_including(bisected_chunks: 1, bisection_requests: 2, missing_after_bisection: 0)
+        )
+      end
+
+      it "does not bisect on non-bisectable 400 provider errors" do
+        annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+        allow(annotator).to receive(:call).and_raise(StandardError, "OpenAI adapter error: status=400 invalid")
+
+        results = engine_sized(annotator, batch_size: 4).annotate_batch(pairs_of(4))
+
+        expect(annotator).to have_received(:call).once
+        expect(results.map { |r| r.interpersonal.annotation_source }).to all(eq("fallback"))
+        expect(logger).to have_received(:info).with(
+          "pass_two batch finished",
+          hash_including(bisected_chunks: 0, bisection_requests: 0, missing_after_bisection: 4)
+        )
       end
     end
   end

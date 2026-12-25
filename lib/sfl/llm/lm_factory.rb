@@ -37,6 +37,27 @@ module SFL
           provider: provider_name, model: task_config.model)
       end
 
+      # Builds a StructuredClient for a given task without constructing any
+      # DSPy object. Used by Pass 2 (and Wave 2 callers as they migrate).
+      #
+      # @param task [Symbol] e.g. :pass_two_annotation
+      # @param supported_parameters [Array<String>, nil] provider-reported model capabilities
+      # @param logger [Core::Ports::Logger]
+      # @return [StructuredClient]
+      def structured_client_for(task, supported_parameters: nil, logger: Core::Ports::Null::Logger.new)
+        task_config = config.for(task)
+        creds = credentials_for(task)
+        StructuredClient.new(
+          provider: creds[:provider],
+          model: creds[:model],
+          api_key: creds[:api_key],
+          api_base: creds[:api_base],
+          params: task_config.params,
+          supported_parameters:,
+          logger:
+        )
+      end
+
       # The task's provider, model and API key as plain values, for callers
       # that talk to the provider without DSPy. Builds no DSPy object.
       #

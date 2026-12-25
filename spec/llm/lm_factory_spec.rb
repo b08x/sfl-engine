@@ -136,4 +136,22 @@ RSpec.describe SFL::LLM::LMFactory do
       end
     end
   end
+
+  describe "#structured_client_for" do
+    let(:task_config) do
+      SFL::LLM::TaskConfig.new(model: "cognitivecomputations/dolphin-mistral-24b-venice-edition",
+        provider: :openrouter, params: { temperature: 0.2, max_tokens: 2048 })
+    end
+
+    it "builds a StructuredClient without constructing a DSPy::LM" do
+      allow(DSPy::LM).to receive(:new)
+
+      client = factory.structured_client_for(:pass_two_annotation,
+        supported_parameters: %w[structured_outputs temperature])
+
+      expect(client).to be_a(SFL::LLM::StructuredClient)
+      expect(client.resolved_wire_mode).to eq(:native_schema)
+      expect(DSPy::LM).not_to have_received(:new)
+    end
+  end
 end
