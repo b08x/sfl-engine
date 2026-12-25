@@ -23,6 +23,14 @@ RSpec.describe SFL::LLM::OtelInstrumenter do
     expect(span.attributes).to eq("clause_count" => 5, "batch_id" => "abc", "tags" => %w[a b])
   end
 
+  it "attaches langfuse.session.id when configured with session_id" do
+    session_instrumenter = described_class.new(tracer:, session_id: "run-123")
+    session_instrumenter.instrument("pass_two.batch", clause_count: 2) { :ok }
+
+    span = exporter.finished_spans.first
+    expect(span.attributes).to eq("clause_count" => 2, "langfuse.session.id" => "run-123")
+  end
+
   it "records exceptions, sets error status, and re-raises unchanged" do
     expect do
       instrumenter.instrument("context_synthesis.synthesize", query: "q") { raise "boom" }

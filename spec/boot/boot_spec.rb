@@ -221,7 +221,8 @@ RSpec.describe SFL::Boot do
       expect(SFL::LLM::Tracing).to have_received(:configure).with(
         host: "http://example.invalid",
         public_key: "pk",
-        secret_key: "sk"
+        secret_key: "sk",
+        session_id: described_class.run_id(env: tracing_env, load_dotenv: false)
       )
     end
 

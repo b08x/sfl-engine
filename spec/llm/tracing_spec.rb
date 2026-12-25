@@ -38,6 +38,21 @@ RSpec.describe SFL::LLM::Tracing do
       expect(expected_token).not_to include("\n")
     end
 
+    it "passes session_id through to the returned OtelInstrumenter" do
+      allow(SFL::LLM::OtelInstrumenter).to receive(:new).and_call_original
+
+      described_class.configure(
+        host: "http://langfuse.test:3000",
+        public_key: "pk-test",
+        secret_key: "sk-test",
+        session_id: "run-456",
+        sdk:,
+        exporter_class:
+      )
+
+      expect(SFL::LLM::OtelInstrumenter).to have_received(:new).with(session_id: "run-456")
+    end
+
     it "does not read or mutate ENV" do
       before = ENV.to_h
       described_class.configure(host: "http://h", public_key: "p", secret_key: "s", sdk:, exporter_class:)

@@ -21,10 +21,13 @@ module SFL
       # @param sdk [Class] injectable OpenTelemetry::SDK seam for specs
       # @param exporter_class [Class] injectable OTLP exporter seam for specs
       # @param service_name [String]
+      # @param session_id [String, nil] Langfuse session ID attached to every span
       # @return [OtelInstrumenter]
+      # rubocop:disable Metrics/ParameterLists -- explicit credentials, session_id, and spec DI seams
       module_function def configure(host:, public_key:, secret_key:, sdk: OpenTelemetry::SDK,
-        exporter_class: OpenTelemetry::Exporter::OTLP::Exporter, service_name: SERVICE_NAME
+        exporter_class: OpenTelemetry::Exporter::OTLP::Exporter, service_name: SERVICE_NAME, session_id: nil
       )
+        # rubocop:enable Metrics/ParameterLists
         endpoint = "#{host.to_s.chomp('/')}#{OTLP_TRACES_PATH}"
         token = Base64.strict_encode64("#{public_key}:#{secret_key}")
         exporter = exporter_class.new(
@@ -39,7 +42,7 @@ module SFL
 
         @shutdown_called = false
         install_shutdown_hook!
-        OtelInstrumenter.new
+        OtelInstrumenter.new(session_id:)
       end
 
       # @param timeout [Numeric] seconds

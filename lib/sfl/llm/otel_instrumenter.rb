@@ -13,8 +13,10 @@ module SFL
       TRACER_NAME = "sfl-engine"
 
       # @param tracer [OpenTelemetry::Trace::Tracer, nil]
-      def initialize(tracer: nil)
+      # @param session_id [String, nil] Langfuse session ID attached to every span
+      def initialize(tracer: nil, session_id: nil)
         @tracer = tracer
+        @session_id = session_id.to_s unless session_id.nil? || session_id.to_s.empty?
       end
 
       # @param name [String] span name
@@ -22,7 +24,9 @@ module SFL
       # @yield the instrumented call
       # @return [Object] the block's return value
       def instrument(name, payload = {})
-        active_tracer.in_span(name, attributes: stringify_attributes(payload)) do |span|
+        attrs = stringify_attributes(payload)
+        attrs["langfuse.session.id"] = @session_id if @session_id && !attrs.key?("langfuse.session.id")
+        active_tracer.in_span(name, attributes: attrs) do |span|
           yield
         rescue => e
           span.set_attribute("sfl.error.class", e.class.name)

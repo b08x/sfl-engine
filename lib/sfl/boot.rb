@@ -480,7 +480,8 @@ module SFL
       LLM::Tracing.configure(
         host: env["LANGFUSE_HOST"],
         public_key: env["LANGFUSE_PUBLIC_KEY"],
-        secret_key: env["LANGFUSE_SECRET_KEY"]
+        secret_key: env["LANGFUSE_SECRET_KEY"],
+        session_id: run_id(env:, load_dotenv: false)
       )
     end
 
