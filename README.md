@@ -108,7 +108,12 @@ Storage is four nested records — collections hold documents, documents hold se
 - **Paths and re-ingest.** `ingest` expands `<path>` to an absolute path, so `notes`, `./notes` and `/abs/notes` give the same document key and section ids, and re-ingesting under any spelling replaces the document's sections and clauses.
 - A file shape no loader recognizes is drafted: the review queue records `loader_drafted` with a candidate loader `.rb` in `docs/ingest-review/candidates/` (a quarantine outside the autoloaded `lib/` tree) and a review doc in `docs/ingest-review/`. Nothing is registered automatically; promoting a draft is a manual review (see the recipe in the draft's review doc). A draft must pass three gates before it is written — class-name pattern, `RubyVM::AbstractSyntaxTree.parse` (parse, never `eval`) and a declared class under `SFL::Core::Loaders`. A gate failure records `draft_failed` and raises; the ingest loop catches it per file and the run continues (`lib/sfl/ingest/orchestrator.rb:96`); the syntax-parse and declared-class gates also leave a `<stem>-invalid.md` evidence doc naming the gate.
 - Collection names are trimmed, keep their case and are unique ignoring case. An empty name is rejected.
-- Tables: `collections`, `documents` (one row per `document_key`), `sections` (one row per `section_id`, nested through `parent_section_id`) and `runs`.
+- Tables: `collections`, `documents` (one row per `document_key`), `sections` (one row per `section_id`, nested through `parent_section_id`), `runs`, `reasoning_events` and `interaction_events`.
+- **Unmeasured side-channel events (migration 023).** Chat exports can include chunks that have no SFL grammar to measure—internal reasoning (`reasoning_events`) and non-text or canceled interaction events (`interaction_events`, such as `task_callback` rows with `status: "canceled"`). They live in separate tables with `unmeasured: true` so they never mix into `clauses` or clause metrics, while staying linked to their document via `document_id` (`on_delete: :cascade`, so `db:purge_collection[NAME]` deletes them with the document).
+  - Run with `--store` to persist them. Without `--store`, `CLI.build_engine` leaves `event_repo` and `document_repo` unset and no rows are written.
+  - Re-running a document with `--store` replaces both channels atomically per document rather than appending (`Store::PgEventRepository#replace_for_document`, `lib/sfl/store/pg_event_repository.rb`).
+  - `Analysis::Engine#persist_side_channel_events` skips the write if the run produced no units, if the source does not expose `reasoning_events` or `interaction_events`, or if no `documents` row exists for the first unit's `document_key`.
+  - Repository queries (`reasoning_events_for`, `interaction_events_for`, `canceled_callbacks_for`) return rows ordered by `(parent_turn_number, chunk_index, id)`.
 - Markdown sections nest by heading level (`lib/sfl/core/loaders/heading_tree.rb:17`); canvas sections are always top-level, with no parent (`lib/sfl/core/loaders/canvas_source.rb:63`). A heading is the parent of the sections that follow it until a heading of the same or a higher level. Turn sections have no parent, and their label is the speaker.
 - Each conversation in a chat export file is one document; the export file is its source path.
 - Ingesting a document whose key exists in another collection moves it, with its sections, and logs a `document moved` warning naming both collections. Re-ingesting into the same collection replaces its sections and clauses.
@@ -117,15 +122,35 @@ Storage is four nested records — collections hold documents, documents hold se
 - `bundle exec rake models:refresh` fills the `models` table from the `ruby_llm` registry and the Ollama and OpenRouter listings. A model missing from its provider's latest listing is marked unavailable; its row is kept. A provider whose listing fails is left unchanged, and the task exits non-zero.
 - Stored runs (`ingest`, and `conversation`/`documentation` with `--store`) write one `runs` row keyed by `SFL_RUN_ID`, with kind, collection, status, total, done, failed, current item, pid and start, heartbeat and finish times. The heartbeat is written every 5 seconds. A running row whose heartbeat is older than 30 seconds is shown as stalled; one whose process no longer exists is shown as dead.
 
+## Chat exports and disfluency
+
+When analyzing Mistral Le Chat exports (`lib/sfl/core/loaders/mistral_export_source.rb`), the loader walks `contentChunks` in order (falling back to flat `content` when `contentChunks` is absent or empty):
+
+- **Sub-turns.** Each `task_callback` splits into an assistant sub-turn (buffered text plus question) and a user sub-turn emitted only when `status` is submitted. Canceled callbacks and `tool_call`, `inline_tag`, or `compaction` chunks are recorded in `interaction_events` instead of becoming user turns.
+- **Reasoning side channel.** Chunks with `_context.type == "reasoning"` are excluded from measured turn text and recorded in `reasoning_events` so they remain available as unmeasured context without entering clause metrics.
+- **Provenance and ordering.** Sub-turns keep integer `turn_id` values and add `display_turn_id` (for example `18.1`, `18.2`), `parent_msg_id`, `chunk_index`, `turn_origin`, and `timestamp_inherited`. Because sub-turns share their parent's timestamp, order them by chunk order rather than timestamp.
+- **Per-clause mood counts.** Turns record `mood_counts` and speaker profiles record `clause_mood_distribution` alongside turn-level `mood_distribution`, keeping embedded interrogatives and imperatives visible instead of collapsing them to one dominant label.
+- **Cause-neutral disfluency flag** (`lib/sfl/analysis/disfluency_scorer.rb`). Counts filled pauses (`uh`, `um`, `er`, `erm`) and trailing-hyphen word cutoffs (`\b[a-z]+-\s`), flagging `flag: "high"` and `metrics_confidence: "low"` when `markers >= 2` and `rate >= 0.03`. It never mutates tenor or modality scores and never infers dictation or intent; a zero count also does not prove typed input, because upstream post-processors can strip fillers.
+
+In Pass 1 (`lib/sfl/core/pass_one/`), `MarkdownStripper` unescapes Markdown punctuation before removing HTML comments and drops triple-backtick fence lines and backticks. `PassOne::Engine` then splits cleaned text on blank-line breaks (`\n{2,}`) and parses each paragraph separately with sequential `sentence_index` values so unpunctuated speaker turns do not merge into one clause.
+
 ## Entry points
 
 | Command | Purpose |
 |---|---|
-| `bundle exec exe/sfl-analyze` | CLI: `conversation`, `documentation`, `knowledge-base`, `ingest` and `context` subcommands |
+| `bundle exec exe/sfl-analyze` | CLI: `conversation`, `documentation`, `knowledge-base`, `ingest`, `context` and `narrate` subcommands |
 | `bundle exec exe/sfl-api` | HTTP API server (default port 3001; a flat routing table over the same Context collaborators the CLI uses — `lib/sfl/api/server.rb`) |
 | `bundle exec exe/sfl-tui` | Terminal UI: browse, review, select and export; search |
 
 Run `exe/sfl-analyze --help` for options.
+
+`narrate` generates `narrative_report.md` from an already-saved `conversation_analysis.json` without Postgres (it still requires an LLM provider; pass `--disable-tracing` to skip Langfuse):
+
+```
+bundle exec exe/sfl-analyze narrate <report.json> [--output-dir DIR] [--disable-tracing]
+```
+
+When `--output-dir` is omitted, `narrative_report.md` is written next to `<report.json>`. The command builds a full-context digest—including unmeasured `interaction_events` and `reasoning_events` when present in the JSON—and exits `1` if generation fails.
 
 ## Terminal UI
 
@@ -183,7 +208,7 @@ Logging is configured with environment variables. See `.env.example`.
 - An unknown target name raises `Boot::Error`.
 - If `journald` is listed and `/run/systemd/journal/socket` is missing, startup raises `Boot::Error`. There is no fallback to stderr. In the Docker `app` profile, mount the socket into the container.
 - `SFL_LOG_LEVEL` sets the minimum level: `debug`, `info`, `warn`, `error` or `fatal`.
-- `SFL_RUN_ID` is attached to every log line. It is shown as `run_id=...` on stderr and as the `SFL_RUN_ID` field in journald. When it is unset, a new id is generated per process.
+- `SFL_RUN_ID` is attached to every log line. It is shown as `run_id=...` on stderr and as the `SFL_RUN_ID` field in journald. When it is unset, a new id is generated per process. `SFL::Boot` also passes it to `LLM::Tracing.configure` as `session_id`, so OpenTelemetry spans carry `langfuse.session.id` unless a span already sets one.
 - `rake eval:run_unseen` sets one run id per item.
 - On a terminal, a foreground ingest or annotation run shows a full-screen dashboard: run id, collection, models per task, elapsed time, ingest and annotation progress, the log, and Ctrl-C for a graceful stop. The final screen stays until a key is pressed.
 - When stdout or stderr is not a terminal, the CLI writes `progress turn=N total=M` to stderr after each finished turn, regardless of `SFL_LOG_TARGET`.
