@@ -638,11 +638,13 @@ module SFL
       section_registry ||= build_section_registry(boot_result, options, logger)
       pipeline = build_pipeline(boot_result, options, breaker:, instrumenter:, logger:, section_registry:)
       review_queue_repo = options[:store] ? Store::PgReviewQueueRepository.new(boot_result.db) : nil
+      event_repo = options[:store] ? Store::PgEventRepository.new(boot_result.db) : nil
+      document_repo = options[:store] ? Store::PgDocumentRepository.new(boot_result.db) : nil
       progress = CompositeProgress.new(sink:)
       writer = options[:dashboard] ? { progress_writer: -> (_line) {} } : {}
 
       Analysis::Engine.new(
-        pipeline:, review_queue_repo:, logger:,
+        pipeline:, review_queue_repo:, event_repo:, document_repo:, logger:,
         on_progress: progress.method(:advance), on_turn_start: progress.method(:start),
         stop_requested: -> { stop_flag.stopped? }, **writer
       )

@@ -313,6 +313,42 @@ RSpec.describe SFL::Analysis::Engine do
     end
   end
 
+  describe "#analyze -> persist_side_channel_events" do
+    let(:unit) { build_unit("doc-1#turn-1") }
+    let(:event_repo) { instance_double(SFL::Store::PgEventRepository, replace_for_document: nil) }
+    let(:document_repo) { instance_double(SFL::Store::PgDocumentRepository, find: { id: 42 }) }
+    let(:source) do
+      instance_double(
+        SFL::Analysis::ConversationSource,
+        units: [unit],
+        review_entry: nil,
+        extra_metadata: {},
+        reasoning_events: [{ "text" => "internal thought", "chunk_index" => 0 }],
+        interaction_events: [{ "event_type" => "task_callback", "status" => "canceled", "chunk_index" => 1 }]
+      )
+    end
+
+    before { allow(pipeline).to receive(:compile).and_return(Success([])) }
+
+    it "persists reasoning_events and interaction_events when store: true" do
+      engine = described_class.new(pipeline:, event_repo:, document_repo:)
+      engine.analyze(source, label: "x", store: true)
+
+      expect(event_repo).to have_received(:replace_for_document).with(
+        42,
+        reasoning_events: [{ "text" => "internal thought", "chunk_index" => 0 }],
+        interaction_events: [{ "event_type" => "task_callback", "status" => "canceled", "chunk_index" => 1 }]
+      )
+    end
+
+    it "does not persist side-channel events when store: false" do
+      engine = described_class.new(pipeline:, event_repo:, document_repo:)
+      engine.analyze(source, label: "x", store: false)
+
+      expect(event_repo).not_to have_received(:replace_for_document)
+    end
+  end
+
   describe "#analyze -> fit_topics" do
     before { allow(pipeline).to receive(:compile).and_return(Success([])) }
 

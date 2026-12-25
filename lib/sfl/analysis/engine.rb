@@ -58,6 +58,8 @@ module SFL
       def initialize(
         pipeline:,
         review_queue_repo: nil,
+        event_repo: nil,
+        document_repo: nil,
         topic_modeler_factory: -> (k:) { TopicModeler.new(k:) },
         on_progress: nil,
         on_turn_start: nil,
@@ -70,6 +72,8 @@ module SFL
         @progress_writer = progress_writer
         @pipeline = pipeline
         @review_queue_repo = review_queue_repo
+        @event_repo = event_repo
+        @document_repo = document_repo
         @topic_modeler_factory = topic_modeler_factory
         @on_progress = on_progress
         @on_turn_start = on_turn_start
@@ -93,6 +97,7 @@ module SFL
         _modeler, pre_turns, topic_labels, topic_shifts = fit_topics(units, topics)
 
         turns = compile_turns(source, units, total, compile_opts, pre_turns)
+        persist_side_channel_events(source, units) if compile_opts[:store]
         interrupted = turns.size < total
 
         build_result(turns, source:, label:, total:, interrupted:, topic_labels:, topic_shifts:)
@@ -309,6 +314,18 @@ module SFL
         return unless entry
 
         @review_queue_repo.enqueue(section_id: unit.section_id, source_file: unit.section_id, **entry)
+      end
+
+      private def persist_side_channel_events(source, units)
+        return unless @event_repo && @document_repo && !units.empty?
+        return unless source.respond_to?(:reasoning_events) || source.respond_to?(:interaction_events)
+
+        doc = @document_repo.find(Core::SectionShape.document_key(units.first))
+        return unless doc
+
+        reasoning_events = source.respond_to?(:reasoning_events) ? source.reasoning_events : []
+        interaction_events = source.respond_to?(:interaction_events) ? source.interaction_events : []
+        @event_repo.replace_for_document(doc[:id], reasoning_events:, interaction_events:)
       end
 
       private def report_progress(turn, total, elapsed)
