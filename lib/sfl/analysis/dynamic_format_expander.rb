@@ -4,7 +4,6 @@ require "json"
 require "fileutils"
 require "digest"
 require "dry/monads"
-require "dspy"
 require "tty-spinner"
 
 module SFL
@@ -59,33 +58,19 @@ module SFL
       # Leading blockquote markers, however deeply nested.
       BLOCKQUOTE = /^[ \t]*(?:>[ \t]?)+/
 
-      class DynamicConversationSignature < DSPy::Signature
-        description "Extract the conversation turns from the raw text transcript. Preserve exact message text without summarizing. If timestamps exist, include them. Identify speakers."
+      INSTRUCTIONS = "Extract the conversation turns from the raw text transcript. " \
+        "Preserve exact message text without summarizing. If timestamps exist, include them. Identify speakers."
 
-        class Turn < T::Struct
-          const :name, T.nilable(String), default: "Unknown Speaker", description: "The name of the speaker."
-          const :mes, T.nilable(String), default: "", description: "The message text."
-          const :send_date, T.nilable(String), default: nil, description: "Timestamp of the message, ISO8601 if available."
-          const :is_user, T.nilable(T::Boolean), default: false, description: "True if the speaker is a human user, false if AI/System."
-        end
-
-        input do
-          const :text, String, description: "Raw text transcript to parse"
-        end
-
-        output do
-          const :turns, T::Array[Turn], description: "The sequence of conversation turns extracted from the text."
-        end
-      end
-
-      module_function def expand(path, dest_dir:, lm:, logger: Core::Ports::StderrLogger.new)
+      module_function def expand(path, dest_dir:, client:, logger: Core::Ports::StderrLogger.new,
+        instrumenter: Core::Ports::Null::Instrumenter.new
+      )
         FileUtils.mkdir_p(dest_dir)
         title_slug = ChatExportExpander.slugify(File.basename(path, ".*"))
         out_path = File.join(dest_dir, "#{title_slug}-#{Digest::MD5.hexdigest(path)[0, 8]}.jsonl")
 
         return cached_result(out_path, title_slug, logger) if File.exist?(out_path)
 
-        expand_and_write(path, dest_dir, lm, title_slug, out_path, logger)
+        expand_and_write(path, dest_dir, client, title_slug, out_path, logger, instrumenter:)
       end
 
       def self.cached_result(out_path, title_slug, logger)
@@ -96,9 +81,12 @@ module SFL
       # @raise [ContractViolation] when the model's parse cannot be trusted
       # (slug and out_path are computed there so the cache check can short-circuit); recomputing
       # them here would duplicate the naming rule in two places.
-      def self.expand_and_write(path, dest_dir, lm, title_slug, out_path, logger)
+      # rubocop:disable-next Metrics/ParameterLists -- explicit DI keywords for expansion boundary
+      def self.expand_and_write(path, dest_dir, client, title_slug, out_path, logger,
+        instrumenter: Core::Ports::Null::Instrumenter.new
+      )
         text = File.read(path)
-        parsed = llm_expand(path, text, lm, logger)
+        parsed = llm_expand(path, text, client, logger, instrumenter:)
 
         turns, anomalies = normalize_parsed(parsed, logger)
           .value_or { |failure| raise ContractViolation, describe_failure(File.basename(path), failure) }
@@ -114,16 +102,21 @@ module SFL
         "#{basename}: LLM parse rejected (#{code}) — #{Array(detail).join('; ')}"
       end
 
-      def self.llm_expand(path, text, lm, logger)
+      def self.llm_expand(path, text, client, logger, instrumenter: Core::Ports::Null::Instrumenter.new)
         spinner = TTY::Spinner.new("[:spinner] [INFO] dynamically expanding #{File.basename(path)} via LLM...", format: :dots)
         spinner.auto_spin
 
-        predictor = DSPy::Predict.new(DynamicConversationSignature).tap { |p| p.configure { |c| c.lm = lm } }
-        result = predictor.call(text:)
+        result = instrumenter.instrument("llm.dynamic_format_expand", file: File.basename(path)) do
+          client.call(
+            contract: LLM::Contracts::DynamicConversationContract,
+            instructions: INSTRUCTIONS,
+            prompt: text
+          )
+        end
 
         spinner.success("done!")
         logger.info("expanded", file: File.basename(path))
-        result.to_h
+        result
       end
 
       # The validation boundary. Nothing downstream of this method ever sees
@@ -143,7 +136,7 @@ module SFL
         anomalies = { double_escaped_turns: 0, total_turns: raw.size }
         errors = []
         turns = raw.each_with_index.map do |turn, index|
-          build_turn(turn, decode_body(turn.mes.to_s, index, anomalies, errors))
+          build_turn(turn, decode_body(turn[:mes].to_s, index, anomalies, errors))
         end
         violations = speaker_violations(turns)
         return Failure(collect_failure(violations, errors)) if violations.any? || errors.any?
@@ -161,10 +154,10 @@ module SFL
 
       def self.build_turn(turn, body)
         NormalizedTurn.new(
-          name: turn.name.to_s.strip.empty? ? "Unknown Speaker" : turn.name.strip,
+          name: turn[:name].to_s.strip.empty? ? "Unknown Speaker" : turn[:name].strip,
           mes: scrub_markdown(body),
-          send_date: turn.send_date,
-          is_user: turn.is_user || false
+          send_date: turn[:send_date],
+          is_user: turn[:is_user] || false
         )
       end
 

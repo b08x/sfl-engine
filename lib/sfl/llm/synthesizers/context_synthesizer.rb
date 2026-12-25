@@ -1,31 +1,36 @@
 # frozen_string_literal: true
 
-require "dspy"
+require "json"
 
 module SFL
   module LLM
     module Synthesizers
-      # Calls the LLM for evidence-grounded query synthesis
+      # Calls the LLM for evidence-grounded query synthesis through
+      # StructuredClient constrained by Contracts::SynthesisContract.
       class ContextSynthesizer
-        # @param lm [DSPy::LM] The language model configuration for this task
-        def initialize(lm:)
-          @lm = lm
-          @predictor = DSPy::Predict.new(Signatures::SynthesisSignature).tap do |p|
-            p.configure { |c| c.lm = lm }
-          end
+        INSTRUCTIONS = "Synthesize an answer grounded strictly in the provided linguistic evidence."
+
+        # @param client [StructuredClient]
+        # @param instrumenter [Core::Ports::Instrumenter]
+        def initialize(client:, instrumenter: Core::Ports::Null::Instrumenter.new)
+          @client = client
+          @instrumenter = instrumenter
         end
 
         # @param query [String]
         # @param evidence [String] numbered clauses with text and SFL annotations
         # @return [Hash] :answer, :cited_clause_numbers, :confidence — symbol-keyed
         def call(query:, evidence:)
-          result = @predictor.call(query:, evidence:)
-          ResponseSymbolizer.call(result.to_h)
+          instrumenter.instrument("context_synthesis.synthesize", query:) do
+            client.call(
+              contract: Contracts::SynthesisContract,
+              instructions: INSTRUCTIONS,
+              prompt: JSON.generate(query:, evidence:)
+            )
+          end
         end
 
-        private
-
-        attr_reader :lm
+        private attr_reader :client, :instrumenter
       end
     end
   end

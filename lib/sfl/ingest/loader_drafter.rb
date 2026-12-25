@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
-require "dspy"
+require "json"
 
 module SFL
   module Ingest
@@ -29,41 +29,46 @@ module SFL
       # reference to the Zeitwerk-eager-loaded tree (QA step 16).
       PROMOTION_DIR = File.join("lib", "sfl", "core", "loaders").freeze
 
-      # @param lm [DSPy::LM] The language model configuration for this task
+      INSTRUCTIONS = "Draft a Ruby loader class based on a JSON/CSV schema mapping."
+
+      # @param client [LLM::StructuredClient]
       # @param drafts_dir [String] quarantine for candidate loader .rb
       #   files; never inside lib/, which the Zeitwerk loader eager-loads
       # @param docs_dir [String] where candidate review .md docs are written
-      # @param predictor [Object, nil] injectable predictor seam so specs
-      #   can double DSPy::Predict without a network; defaults to a real one
-      def initialize(lm:, drafts_dir: "docs/ingest-review/candidates",
-        docs_dir: "docs/ingest-review", predictor: nil
+      # @param instrumenter [Core::Ports::Instrumenter]
+      def initialize(client:, drafts_dir: "docs/ingest-review/candidates",
+        docs_dir: "docs/ingest-review", instrumenter: Core::Ports::Null::Instrumenter.new
       )
-        @lm = lm
-        @predictor = predictor || DSPy::Predict.new(LLM::Signatures::LoaderDraftSignature).tap do |p|
-          p.configure { |c| c.lm = lm }
-        end
+        @client = client
         @drafts_dir = drafts_dir
         @docs_dir = docs_dir
+        @instrumenter = instrumenter
       end
 
       # @param sample [String]
       # @param path [String] the original file's path, for the doc's context
       # @return [Hash{loader_path:, doc_path:}]
       # @raise [Error] a validation gate rejected the draft, or the
-      #   predictor call itself failed
+      #   client call itself failed
       # @raise [DuplicateDraftError] a different draft for the class name
       #   already sits in the quarantine
       def draft(sample, path)
-        response = @predictor.call(file_sample: sample, filename: path)
-        write_draft(LLM::ResponseSymbolizer.call(response.to_h), path)
+        raw = @instrumenter.instrument("llm.loader_draft", path:) do
+          @client.call(
+            contract: LLM::Contracts::LoaderDraftContract,
+            instructions: INSTRUCTIONS,
+            prompt: JSON.generate(file_sample: sample, filename: path)
+          )
+        end
+        write_draft(LLM::ResponseSymbolizer.call(raw), path)
       rescue Error
         raise
       rescue => e
         raise Error, "loader draft failed for #{path}: #{e.message}"
       end
 
-      attr_reader :lm, :drafts_dir, :docs_dir, :predictor
-      private :lm, :drafts_dir, :docs_dir, :predictor
+      attr_reader :client, :drafts_dir, :docs_dir, :instrumenter
+      private :client, :drafts_dir, :docs_dir, :instrumenter
 
       private def write_draft(raw, source_path)
         class_name = raw.fetch(:class_name)
