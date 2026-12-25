@@ -44,4 +44,14 @@ RSpec.describe SFL::Core::PassOne::MarkdownStripper do
   it "preserves numbers inside normal prose" do
     expect(described_class.call("There are 6 items in 2026.")).to eq("There are 6 items in 2026.")
   end
+
+  it "strips HTML comments, code fences, and escaped backticks before pipe splitting" do
+    input = "```\nFrom \\`osbuild\\<!--||||\\[\\]-->\\`/\\`composer-cli\\<!--||||\\[\\]-->\\` to bootc.\n```"
+    expect(described_class.call(input)).to eq("From osbuild/composer-cli to bootc.")
+  end
+
+  it "preserves blank-line paragraph breaks while collapsing excess blank lines" do
+    input = "Robert: “first claim”\n\n\nLanguage Model Response: “second claim.”"
+    expect(described_class.call(input)).to eq("Robert: “first claim”\n\nLanguage Model Response: “second claim.”")
+  end
 end

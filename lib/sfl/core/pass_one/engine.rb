@@ -41,11 +41,27 @@ module SFL
           started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
           clauses = instrumenter.instrument("pass_one.process", section_id:) do
-            parser.parse(text, section_id:).select { |clause| lexical_clause?(clause) }
+            parse_paragraphs(text, section_id).select { |clause| lexical_clause?(clause) }
           end
 
           log_completion(section_id, clauses, started_at)
           clauses
+        end
+
+        # Split on blank-line paragraph breaks so unpunctuated speaker turns
+        # (e.g. `Robert: "..."\n\nAssistant: "..."`) never merge into one clause.
+        private def parse_paragraphs(text, section_id)
+          paragraphs = text.split(/\n{2,}/).map(&:strip).reject(&:empty?)
+          return parser.parse(text, section_id:) if paragraphs.size <= 1
+
+          next_index = 0
+          paragraphs.flat_map do |paragraph|
+            parser.parse(paragraph, section_id:).map do |clause|
+              reindexed = clause.new(sentence_index: next_index)
+              next_index += 1
+              reindexed
+            end
+          end
         end
 
         private def lexical_clause?(clause)

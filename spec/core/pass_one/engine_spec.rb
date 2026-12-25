@@ -46,4 +46,19 @@ RSpec.describe SFL::Core::PassOne::Engine do
 
     expect(clauses.map(&:id)).to eq(["c4"])
   end
+
+  it "parses blank-line-separated paragraphs independently and reindexes sentence_index sequentially" do
+    first = build_clause(id: "c1", text: "Robert: first claim",
+      tokens: [token(text: "first", pos: "ADJ"), token(text: "claim", pos: "NOUN", index: 1)])
+    second = build_clause(id: "c2", text: "Assistant: second claim.",
+      tokens: [token(text: "second", pos: "ADJ"), token(text: "claim", pos: "NOUN", index: 1)])
+    parser = instance_double(SFL::Core::PassOne::SpacySidecarParser)
+    allow(parser).to receive(:parse).with("Robert: first claim", section_id: "doc#turn-1").and_return([first])
+    allow(parser).to receive(:parse).with("Assistant: second claim.", section_id: "doc#turn-1").and_return([second])
+
+    clauses = described_class.new(parser:).process("Robert: first claim\n\nAssistant: second claim.",
+      section_id: "doc#turn-1")
+
+    expect(clauses.map { |c| [c.id, c.sentence_index] }).to eq([["c1", 0], ["c2", 1]])
+  end
 end
