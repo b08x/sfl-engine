@@ -10,16 +10,26 @@ module SFL
       # Types::Unit turns. Consecutive non-blank rows sharing the same
       # normalized speaker merge into a single turn (#turn-<index>), while
       # preserving per-row timestamps and applying the injected PII scrubber.
-      class DialpadTranscriptSource
+      class DialpadTranscriptSource # rubocop:disable Metrics/ClassLength -- includes 11-entry TIMEZONE_OFFSETS literal
         include Core::Ports::Loader
 
         REQUIRED_HEADERS = %w[time name content].freeze
         UTF8_BOM = "\xEF\xBB\xBF"
         DEFAULT_SCRUBBER = LightPiiScrubber.new.freeze
 
-        TIMEZONE_OFFSETS = %w[UTC +00:00 GMT +00:00 Z +00:00 EST -05:00 EDT -04:00].each_slice(2).to_h
-          .merge(%w[CST -06:00 CDT -05:00 MST -07:00 MDT -06:00 PST -08:00 PDT -07:00].each_slice(2).to_h)
-          .freeze
+        TIMEZONE_OFFSETS = {
+          "UTC" => "+00:00",
+          "GMT" => "+00:00",
+          "Z" => "+00:00",
+          "EST" => "-05:00",
+          "EDT" => "-04:00",
+          "CST" => "-06:00",
+          "CDT" => "-05:00",
+          "MST" => "-07:00",
+          "MDT" => "-06:00",
+          "PST" => "-08:00",
+          "PDT" => "-07:00",
+        }.freeze
 
         TIMESTAMP_PATTERN = /\A(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+(Z|[A-Z]+|[+-]\d{2}:?\d{2})\z/
         OFFSET_PATTERN = /\A([+-])(\d{2}):?(\d{2})\z/
@@ -69,6 +79,7 @@ module SFL
 
         private def build_unit(run, index)
           first = run.first
+          timestamps = run.map { |row| row.time.iso8601 }
           Types::Unit.new(
             section_id: "#{@file_id}#turn-#{index}",
             document_key: @ref.path_hint || @file_id,
@@ -79,9 +90,9 @@ module SFL
             sent_at: first.time,
             metadata: {
               "file_id" => @file_id,
-              "end_at" => run.last.time.iso8601,
+              "end_at" => timestamps.last,
               "row_count" => run.size,
-              "row_timestamps" => run.map { |r| r.time.iso8601 },
+              "row_timestamps" => timestamps,
             }
           )
         end

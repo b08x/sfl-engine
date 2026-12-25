@@ -17,7 +17,7 @@ module SFL
     # rescue already applies).
     # rubocop:disable Metrics/ClassLength -- one flat per-file coordination flow
     # (classify -> dispatch -> review-queue fallback) whose length the todo budget
-    # already tracked at 101; the two registered loader source_types add one small
+    # already tracked at 101; the registered loader source_types add one small
     # resolution seam (constant + dispatch_catalog_loader), not a new responsibility,
     # same trade-off SubtitleSource documents for its three format grammars.
     class Orchestrator
@@ -60,7 +60,7 @@ module SFL
         @review_repo = review_repo
         @logger = logger
         @store = store
-        # nil builds the default catalog registry — the two registered
+        # nil builds the default catalog registry — the registered
         # source_types' factories (SFL-ING-02's "resolved by name at boot").
         @loaders = loaders || Core::Registry.new.tap { |r| Core::Loaders::Catalog.register_into(r) }
       end
