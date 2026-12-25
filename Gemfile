@@ -110,6 +110,7 @@ gem "bm25f"
 gem "tf-idf-similarity"
 
 # Schema validation
+gem "json_schemer"
 gem "schematist"
 
 # =============================================================================

@@ -20,10 +20,6 @@ module SFL
     # client.chat.completions (create), and the Anthropic client.messages
     # (create and stream). Any other shape fails loudly when pins are needed.
     module RequestPinning
-      # The `provider` field makes OpenRouter reject a request rather than
-      # silently drop a parameter the chosen endpoint does not support.
-      OPENROUTER_PROVIDER = { require_parameters: true }.freeze
-
       # Anthropic's Messages API takes neither a seed nor a reasoning effort
       # through these pins, so configuring either one for an Anthropic task
       # would be dropped or rejected. Fail at install rather than send a
@@ -185,8 +181,9 @@ module SFL
       end
 
       module_function def pin_openrouter(pinned, params)
-        extra_body = { provider: OPENROUTER_PROVIDER }
-        extra_body[:reasoning] = { effort: params[:reasoning_effort] } if params[:reasoning_effort]
+        return pinned unless params[:reasoning_effort]
+
+        extra_body = { reasoning: { effort: params[:reasoning_effort] } }
         options = pinned.fetch(:request_options, {})
         pinned[:request_options] = options.merge(extra_body: (options[:extra_body] || {}).merge(extra_body))
         pinned

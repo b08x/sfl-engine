@@ -32,9 +32,15 @@ module SFL
         end
 
         private def entry(model)
-          Core::Ports::ModelCatalog::Entry.new(provider: PROVIDER, model_id: model.fetch("id"), name: model["name"],
-            context_window: model["context_length"], capabilities: capabilities(model.fetch("architecture", {})),
-            pricing: model.fetch("pricing", {}))
+          Core::Ports::ModelCatalog::Entry.new(
+            provider: PROVIDER,
+            model_id: model.fetch("id"),
+            name: model["name"],
+            context_window: model["context_length"],
+            capabilities: capabilities(model.fetch("architecture", {})),
+            pricing: model.fetch("pricing", {}),
+            supported_parameters: model.fetch("supported_parameters", [])
+          )
         end
 
         private def capabilities(architecture)

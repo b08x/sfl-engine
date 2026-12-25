@@ -4,13 +4,13 @@ require "sequel"
 
 module SFL
   module Store
-    # Postgres RunLog over the `runs` table (migrations 017 and 020), keyed by
+    # Postgres RunLog over the `runs` table (migrations 017, 020 and 022), keyed by
     # SFL_RUN_ID. #list and #stalled classify each row with Core::RunState,
     # using the injected clock and pid-liveness seam.
     class PgRunRepository
       include Core::Ports::RunLog
 
-      FIELDS = %i[total done failed current_item].freeze
+      FIELDS = %i[total done failed clauses defaulted current_item].freeze
 
       # @param db [Sequel::Database]
       # @param clock [#call] returns the current Time
@@ -38,6 +38,8 @@ module SFL
           status: "running",
           done: 0,
           failed: 0,
+          clauses: 0,
+          defaulted: 0,
           current_item: nil,
           started_at: now,
           heartbeat_at: now,

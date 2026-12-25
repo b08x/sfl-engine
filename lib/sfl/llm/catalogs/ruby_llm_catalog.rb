@@ -34,7 +34,8 @@ module SFL
 
         private def entry(info)
           Core::Ports::ModelCatalog::Entry.new(provider: info.provider.to_s, model_id: info.id, name: info.name,
-            context_window: info.context_window, capabilities: capabilities(info), pricing: info.pricing.to_h)
+            context_window: info.context_window, capabilities: capabilities(info), pricing: info.pricing.to_h,
+            supported_parameters: [])
         end
 
         private def capabilities(info)

@@ -12,27 +12,33 @@ RSpec.describe SFL::Store::PgModelRepository do
 
   before { SFL::Store::StoreTestDb.clean! }
 
-  def entry(provider, model_id, capabilities: ["chat"], pricing: {})
+  def entry(provider, model_id, capabilities: ["chat"], pricing: {}, supported_parameters: [])
     SFL::Core::Ports::ModelCatalog::Entry.new(provider:, model_id:, name: model_id.upcase, context_window: 4096,
-      capabilities:, pricing:)
+      capabilities:, pricing:, supported_parameters:)
   end
 
   it "stores provider, model id, context window, capabilities, pricing, availability and fetch time (fact 54)" do
-    repo.sync([entry("openrouter", "a/b", capabilities: %w[chat vision], pricing: { "prompt" => "0.1" })],
-      providers: ["openrouter"])
+    repo.sync(
+      [
+        entry("openrouter", "a/b", capabilities: %w[chat vision], pricing: { "prompt" => "0.1" },
+          supported_parameters: %w[response_format structured_outputs]),
+      ],
+      providers: ["openrouter"]
+    )
 
     expect(repo.list).to eq([
-{
-  provider: "openrouter",
-  model_id: "a/b",
-  name: "A/B",
-  context_window: 4096,
-  capabilities: %w[chat vision],
-  pricing: { "prompt" => "0.1" },
-  available: true,
-  fetched_at: now,
-},
-])
+      {
+        provider: "openrouter",
+        model_id: "a/b",
+        name: "A/B",
+        context_window: 4096,
+        capabilities: %w[chat vision],
+        pricing: { "prompt" => "0.1" },
+        supported_parameters: %w[response_format structured_outputs],
+        available: true,
+        fetched_at: now,
+      },
+    ])
   end
 
   it "marks a model missing from its provider's latest listing unavailable and keeps the row (fact 56)" do

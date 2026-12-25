@@ -35,6 +35,7 @@ module SFL
       # @param defaulted [Integer]
       def note(clauses:, defaulted:)
         @board.update { |state| state.note(clauses:, defaulted:) }
+        @inner.note(clauses:, defaulted:) if @inner.respond_to?(:note)
       end
 
       # @param status [String] "finished", "failed" or "interrupted"

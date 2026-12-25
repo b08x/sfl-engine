@@ -17,15 +17,14 @@ RSpec.describe SFL::LLM::RequestPinning do
 
       expect(pinned).to include(temperature: 0.0, seed: 7, max_tokens: 512)
       expect(pinned[:request_options]).to eq(
-        extra_body: { provider: { require_parameters: true }, reasoning: { effort: "low" } }
+        extra_body: { reasoning: { effort: "low" } }
       )
     end
 
-    it "sends only require_parameters when no knob is configured" do
+    it "omits request_options and does not inject require_parameters when no knob is configured" do
       pinned = described_class.apply({ model: "qwen", messages: [] }, params: {}, openrouter: true)
 
-      expect(pinned.keys).to contain_exactly(:model, :messages, :request_options)
-      expect(pinned[:request_options]).to eq(extra_body: { provider: { require_parameters: true } })
+      expect(pinned).to eq(model: "qwen", messages: [])
     end
 
     it "removes a hardcoded temperature when the task configures temperature as none" do
@@ -42,7 +41,7 @@ RSpec.describe SFL::LLM::RequestPinning do
 
       expect(pinned[:request_options]).to eq(
         extra_headers: { "X-Title" => "sfl" },
-        extra_body: { provider: { require_parameters: true }, reasoning: { effort: "medium" } }
+        extra_body: { reasoning: { effort: "medium" } }
       )
     end
 
@@ -92,7 +91,7 @@ RSpec.describe SFL::LLM::RequestPinning do
 
       expect(result).to eq(:response)
       expect(completions.sent).to include(model: "qwen", temperature: 0.0, seed: 3)
-      expect(completions.sent[:request_options]).to eq(extra_body: { provider: { require_parameters: true } })
+      expect(completions.sent).not_to have_key(:request_options)
     end
 
     it "returns the lm it was given" do

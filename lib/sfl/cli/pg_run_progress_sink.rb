@@ -36,6 +36,8 @@ module SFL
         @total = 0
         @done = 0
         @failed = 0
+        @clauses = 0
+        @defaulted = 0
         @started = false
       end
 
@@ -58,6 +60,14 @@ module SFL
 
       # @param name [String] the item now in progress
       def item(name) = @run_log.advance(@run_id, current_item: name.to_s)
+
+      # @param clauses [Integer]
+      # @param defaulted [Integer]
+      def note(clauses:, defaulted:)
+        @clauses += clauses
+        @defaulted += defaulted
+        @run_log.advance(@run_id, clauses: @clauses, defaulted: @defaulted)
+      end
 
       # @param status [String] "finished", "failed" or "interrupted"
       def finish(status: "finished")

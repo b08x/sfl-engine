@@ -13,7 +13,9 @@ module SFL
         # One listed model.
         # - `capabilities`: Array<String>, a subset of CAPABILITIES plus any provider flags
         # - `pricing`: Hash, provider-shaped prices, empty when unknown
-        Entry = Data.define(:provider, :model_id, :name, :context_window, :capabilities, :pricing) do
+        # - `supported_parameters`: Array<String>, provider-reported request parameters, empty when unknown
+        Entry = Data.define(:provider, :model_id, :name, :context_window, :capabilities, :pricing,
+          :supported_parameters) do
           def to_row = to_h
         end
 

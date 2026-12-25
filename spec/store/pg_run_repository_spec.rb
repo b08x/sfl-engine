@@ -20,8 +20,8 @@ RSpec.describe SFL::Store::PgRunRepository do
     start("run-1")
 
     expect(db[:runs].all).to contain_exactly(hash_including(
-      run_id: "run-1", kind: "ingest", collection: "c", status: "running", total: 5, done: 0, failed: 0, pid: 1,
-      started_at: now, heartbeat_at: now, finished_at: nil
+      run_id: "run-1", kind: "ingest", collection: "c", status: "running", total: 5, done: 0, failed: 0,
+      clauses: 0, defaulted: 0, pid: 1, started_at: now, heartbeat_at: now, finished_at: nil
     ))
   end
 
@@ -37,11 +37,11 @@ RSpec.describe SFL::Store::PgRunRepository do
   it "records progress as the run advances and its finish (fact 21)" do
     start("run-1")
     clock_time[0] = now + 3
-    repo.advance("run-1", done: 2, failed: 1, current_item: "Alice", ignored: true)
+    repo.advance("run-1", done: 2, failed: 1, clauses: 12, defaulted: 3, current_item: "Alice", ignored: true)
     repo.finish("run-1", status: "finished")
 
-    expect(db[:runs].first).to include(done: 2, failed: 1, current_item: "Alice", status: "finished",
-      heartbeat_at: now + 3, finished_at: now + 3)
+    expect(db[:runs].first).to include(done: 2, failed: 1, clauses: 12, defaulted: 3, current_item: "Alice",
+      status: "finished", heartbeat_at: now + 3, finished_at: now + 3)
   end
 
   it "rejects an unknown kind" do

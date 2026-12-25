@@ -23,7 +23,7 @@ module SFL
         end
 
         # @param run_id [String]
-        # @param fields [Hash] any of total:, done:, failed:, current_item:
+        # @param fields [Hash] any of total:, done:, failed:, clauses:, defaulted:, current_item:
         # @return [void]
         def advance(run_id, **fields)
           raise NotImplementedError, "#{self.class} must implement #advance"
