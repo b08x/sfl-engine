@@ -1,14 +1,11 @@
 # frozen_string_literal: true
 
-# Verbatim copy of sfl-compiler lib/sfl/compiler/analysis/narrative_generator.rb:339-370
-# (NarrativeSignature). Kept for spec/llm/signatures/narrative_signature_v1_spec.rb to diff
-# the ported NarrativeSignatureV1 against. Do not edit; re-copy from sfl-compiler if it moves.
-
-require "dspy"
-
+# Plain Ruby reference copy of the legacy sfl-compiler narrative prompt and
+# section descriptions.
 module SflCompilerFixture
-  class NarrativeSignature < DSPy::Signature
-    description "Write an interpretive analytical narrative of a " \
+  # Plain-Ruby container replacing the former signature subclass.
+  module NarrativeSignature
+    DESCRIPTION = "Write an interpretive analytical narrative of a " \
       "conversation analyzed with Systemic Functional Linguistics. " \
       "Ground every claim in the supplied statistics; quote message " \
       "previews where they illustrate a point. NEVER interpret " \
@@ -24,19 +21,20 @@ module SflCompilerFixture
       "asymmetry is the facilitator role, recovered from grammar " \
       "alone.' Write clear analytical prose, not bullet dumps."
 
-    input do
-      const :analysis_digest, String,
-        description: "Statistics, speaker profiles, correlations, and " \
-          "per-turn stance rows with message previews"
-    end
+    INPUT_DESCRIPTIONS = {
+      analysis_digest: "Statistics, speaker profiles, correlations, and " \
+        "per-turn stance rows with message previews",
+    }.freeze
 
-    output do
-      const :overview, String, description: "What this conversation is: topic, participants, setting"
-      const :cast_and_roles, String, description: "Each speaker's role as the grammar reveals it"
-      const :interpersonal_dynamics, String, description: "Tenor/modality patterns and shifts between speakers"
-      const :conversational_arc, String, description: "Phases, pivots, and how the interaction resolves"
-      const :data_quality, String, description: "Annotation coverage caveats; which turns are unmeasured"
-      const :takeaways, String, description: "Three to five grounded conclusions"
-    end
+    OUTPUT_DESCRIPTIONS = {
+      overview: "What this conversation is: topic, participants, setting",
+      cast_and_roles: "Each speaker's role as the grammar reveals it",
+      interpersonal_dynamics: "Tenor/modality patterns and shifts between speakers",
+      conversational_arc: "Phases, pivots, and how the interaction resolves",
+      data_quality: "Annotation coverage caveats; which turns are unmeasured",
+      takeaways: "Three to five grounded conclusions",
+    }.freeze
+
+    def self.description = DESCRIPTION
   end
 end

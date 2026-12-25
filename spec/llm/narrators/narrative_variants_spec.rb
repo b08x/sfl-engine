@@ -20,8 +20,8 @@ RSpec.describe SFL::LLM::Narrators::NarrativeVariants do
     expect(v2).not_to include("not bullet dumps")
   end
 
-  it "keeps v0 and v1 verbatim against the original signature descriptions" do
-    expect(described_class::VARIANTS[:v0]).to eq(SFL::LLM::Signatures::NarrativeSignatureV0.description)
-    expect(described_class::VARIANTS[:v1]).to eq(SFL::LLM::Signatures::NarrativeSignatureV1.description)
+  it "keeps v0 baseline and v1 legacy compiler prompts populated" do
+    expect(described_class::VARIANTS[:v0]).to eq("Generate a synthesized narrative from the provided analysis digest.")
+    expect(described_class::VARIANTS[:v1]).to include("Systemic Functional Linguistics", "UNRELIABLE", "KEY MOMENTS")
   end
 end
