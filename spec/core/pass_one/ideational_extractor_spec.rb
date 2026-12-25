@@ -5,8 +5,9 @@ require "spec_helper"
 RSpec.describe SFL::Core::PassOne::IdeationalExtractor do
   subject(:extractor) { described_class.new }
 
-  def token(text:, lemma:, pos: "VERB", tag: "VBZ", dep: "ROOT", index: 0)
-    SFL::Core::Types::SyntacticToken.new(text:, lemma:, pos:, tag:, dep:, head_index: -1, morphology: {}, index:)
+  def token(text:, lemma:, **attrs)
+    defaults = { pos: "VERB", tag: "VBZ", dep: "ROOT", head_index: -1, morphology: {}, index: 0 }
+    SFL::Core::Types::SyntacticToken.new(text:, lemma:, **defaults.merge(attrs))
   end
 
   def clause_with(text:, tokens:, root_index: 0)
@@ -16,12 +17,12 @@ RSpec.describe SFL::Core::PassOne::IdeationalExtractor do
   end
 
   describe "#extract" do
-    it "returns the empty/material default when the clause has no root token" do
+    it "returns the empty/minor default when the clause has no root token" do
       clause = clause_with(text: "x", tokens: [], root_index: 0)
 
       result = extractor.extract(clause)
 
-      expect(result.process_type).to eq("material")
+      expect(result.process_type).to eq("minor")
       expect(result.participants).to eq([])
       expect(result.circumstances).to eq([])
       expect(result.raw_transitivity).to eq({})
@@ -79,6 +80,29 @@ RSpec.describe SFL::Core::PassOne::IdeationalExtractor do
         result = extractor.extract(clause_with(text: "There exists a solution.", tokens: [root]))
 
         expect(result.process_type).to eq("existential")
+      end
+
+      it "classifies a non-verbal root with a cop child as relational" do
+        cop = token(text: "is", lemma: "be", pos: "AUX", tag: "VBZ", dep: "cop", head_index: 1, index: 0)
+        root = token(text: "calibrated", lemma: "calibrate", pos: "ADJ", tag: "JJ", dep: "ROOT", index: 1)
+        result = extractor.extract(clause_with(text: "Model is calibrated.", tokens: [cop, root], root_index: 1))
+
+        expect(result.process_type).to eq("relational")
+      end
+
+      it "classifies a root with an expl 'there' child as existential" do
+        expl = token(text: "There", lemma: "there", pos: "PRON", tag: "EX", dep: "expl", head_index: 1, index: 0)
+        root = token(text: "are", lemma: "be", pos: "VERB", tag: "VBP", dep: "ROOT", index: 1)
+        result = extractor.extract(clause_with(text: "There are options.", tokens: [expl, root], root_index: 1))
+
+        expect(result.process_type).to eq("existential")
+      end
+
+      it "classifies verbless non-verbal roots as minor instead of material" do
+        root = token(text: "bootc", lemma: "bootc", pos: "NOUN", tag: "NN", dep: "ROOT", index: 0)
+        result = extractor.extract(clause_with(text: "(osbuild, bootc)", tokens: [root]))
+
+        expect(result.process_type).to eq("minor")
       end
     end
 

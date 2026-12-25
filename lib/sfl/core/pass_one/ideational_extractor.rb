@@ -86,6 +86,8 @@ module SFL
 
         EXISTENTIAL_VERBS = %w[be exist].freeze
 
+        VERBAL_POS = %w[VERB AUX].freeze
+
         # @param clause [SFL::Core::Types::SyntacticClause] output from SpacySidecarParser
         # @return [SFL::Core::Types::IdeationalPayload]
         def extract(clause)
@@ -102,13 +104,30 @@ module SFL
         end
 
         private def classify_process(root_token, clause)
+          return "relational" if copular?(clause, root_token)
+          return "existential" if expl_there?(clause, root_token)
           return "mental" if mental_verb?(root_token)
           return "relational" if relational_verb?(root_token)
           return "verbal" if verbal_verb?(root_token)
           return "behavioral" if behavioral_verb?(root_token)
           return "existential" if existential?(root_token, clause)
+          return "minor" unless verbal_root?(root_token)
 
           PROCESS_INDICATORS.fetch(root_token.tag[0..1], "material")
+        end
+
+        private def copular?(clause, root_token)
+          clause.tokens.any? { |t| t.dep == "cop" && t.head_index == root_token.index }
+        end
+
+        private def expl_there?(clause, root_token)
+          clause.tokens.any? do |t|
+            t.dep == "expl" && t.lemma.casecmp?("there") && t.head_index == root_token.index
+          end
+        end
+
+        private def verbal_root?(token)
+          VERBAL_POS.include?(token.pos) || PROCESS_INDICATORS.key?(token.tag[0..1])
         end
 
         private def mental_verb?(token) = MENTAL_VERBS.include?(token.lemma.downcase)
@@ -143,7 +162,7 @@ module SFL
 
         private def empty_payload(clause_id)
           Types::IdeationalPayload.new(
-            clause_id:, process_type: "material", participants: [], circumstances: [], raw_transitivity: {}
+            clause_id:, process_type: "minor", participants: [], circumstances: [], raw_transitivity: {}
           )
         end
       end

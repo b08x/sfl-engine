@@ -15,13 +15,16 @@ module SFL
           @logger = logger
         end
 
+        NON_LEXICAL_POS = %w[PUNCT SYM SPACE].freeze
+
         # @param text [String] raw input text (e.g. a loader section)
         # @param section_id [String, nil]
         # @return [Array<SFL::Core::Types::SyntacticClause>]
         def process(text, section_id: nil)
-          return [] if text.nil? || text.strip.empty?
+          cleaned = MarkdownStripper.call(text)
+          return [] if cleaned.empty?
 
-          parse_with_logging(text, section_id)
+          parse_with_logging(cleaned, section_id)
         rescue Error => e
           log_failure(section_id, e)
           raise
@@ -38,11 +41,20 @@ module SFL
           started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
           clauses = instrumenter.instrument("pass_one.process", section_id:) do
-            parser.parse(text, section_id:)
+            parser.parse(text, section_id:).select { |clause| lexical_clause?(clause) }
           end
 
           log_completion(section_id, clauses, started_at)
           clauses
+        end
+
+        private def lexical_clause?(clause)
+          return false unless clause.text.match?(/[[:alnum:]]/)
+
+          tokens = clause.tokens
+          return true if tokens.empty?
+
+          tokens.any? { |token| !NON_LEXICAL_POS.include?(token.pos) && token.text.match?(/[[:alnum:]]/) }
         end
 
         private def log_completion(section_id, clauses, started_at)

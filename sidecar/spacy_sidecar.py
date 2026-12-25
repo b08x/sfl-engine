@@ -24,6 +24,17 @@ import sys
 import uuid
 
 
+NON_LEXICAL_POS = {"PUNCT", "SYM", "SPACE"}
+
+
+def is_lexical_clause(tokens):
+    return any(
+        token["pos"] not in NON_LEXICAL_POS
+        and any(ch.isalnum() for ch in token["text"])
+        for token in tokens
+    )
+
+
 def build_clause(sent, sentence_index, section_id):
     tokens = []
     for local_i, token in enumerate(sent):
@@ -41,7 +52,7 @@ def build_clause(sent, sentence_index, section_id):
             "index": local_i,
         })
 
-    if not tokens:
+    if not tokens or not is_lexical_clause(tokens):
         return None
 
     root_index = next((i for i, t in enumerate(tokens) if t["dep"] == "ROOT"), 0)
