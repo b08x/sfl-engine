@@ -426,7 +426,7 @@ module SFL
     module_function def resolve_narrative_variant(env)
       raw = presence(env["SFL_NARRATIVE_VARIANT"]) || "v1"
       variant = raw.strip.downcase.to_sym
-      return variant if LLM::Narrators::NarrativeGenerator::SIGNATURES.key?(variant)
+      return variant if LLM::Narrators::NarrativeVariants::VARIANTS.key?(variant)
 
       raise Error, "SFL_NARRATIVE_VARIANT must be one of v0, v1, v2 (got #{raw.inspect})"
     end

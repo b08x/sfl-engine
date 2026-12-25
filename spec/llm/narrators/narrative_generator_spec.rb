@@ -105,7 +105,7 @@ RSpec.describe SFL::LLM::Narrators::NarrativeGenerator do
       generator.call("digest")
 
       expect(chat).to have_received(:with_instructions).with(a_string_including(
-        SFL::LLM::Signatures::NarrativeSignatureV1.description,
+        SFL::LLM::Narrators::NarrativeVariants::VARIANTS[:v1],
         "## Overview", "## Cast and roles", "## Interpersonal dynamics",
         "## Conversational arc", "## Data quality", "## Takeaways"
       ))
