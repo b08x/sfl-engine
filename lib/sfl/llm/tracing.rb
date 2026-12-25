@@ -37,6 +37,7 @@ module SFL
           config.add_span_processor(OpenTelemetry::SDK::Trace::Export::BatchSpanProcessor.new(exporter))
         end
 
+        @shutdown_called = false
         install_shutdown_hook!
         OtelInstrumenter.new
       end
@@ -51,6 +52,9 @@ module SFL
       # @param timeout [Numeric] seconds
       # @return [Integer, nil]
       module_function def shutdown(timeout: DEFAULT_TIMEOUT)
+        return if defined?(@shutdown_called) && @shutdown_called
+
+        @shutdown_called = true
         provider = OpenTelemetry.tracer_provider
         provider.shutdown(timeout:) if provider.respond_to?(:shutdown)
       end

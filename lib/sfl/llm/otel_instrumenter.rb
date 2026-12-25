@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "opentelemetry/trace"
+require "opentelemetry/sdk"
 
 module SFL
   module LLM
@@ -21,8 +21,39 @@ module SFL
       # @param payload [Hash] attributes (keys and non-primitive values stringified)
       # @yield the instrumented call
       # @return [Object] the block's return value
-      def instrument(name, payload = {}, &)
-        active_tracer.in_span(name, attributes: stringify_attributes(payload), &)
+      def instrument(name, payload = {})
+        active_tracer.in_span(name, attributes: stringify_attributes(payload)) do |span|
+          yield
+        rescue => e
+          span.set_attribute("sfl.error.class", e.class.name)
+          span.set_attribute("sfl.error.message", e.message.to_s)
+          span.set_attribute("langfuse.observation.status_message", e.message.to_s)
+          raise
+        end
+      end
+
+      # Enriches the active recording OTel span with Langfuse/GenAI generation
+      # attributes (model, input, output, token usage, finish reason). A no-op
+      # when no recording span is active.
+      def self.record_generation(provider:, model:, input:, output:, **metadata)
+        span = OpenTelemetry::Trace.current_span
+        return unless span&.recording?
+
+        attrs = {
+          "langfuse.observation.type" => "generation",
+          "gen_ai.system" => provider.to_s,
+          "gen_ai.request.model" => model.to_s,
+          "langfuse.observation.model.name" => model.to_s,
+          "langfuse.observation.input" => input,
+          "langfuse.observation.output" => output,
+        }
+        attrs["sfl.wire_mode"] = metadata[:wire_mode].to_s if metadata[:wire_mode]
+        attrs["gen_ai.response.finish_reasons"] = [metadata[:finish_reason].to_s] if metadata[:finish_reason]
+        if (tokens = metadata[:tokens])
+          attrs["gen_ai.usage.input_tokens"] = tokens.input if tokens.input
+          attrs["gen_ai.usage.output_tokens"] = tokens.output if tokens.output
+        end
+        attrs.each { |key, value| span.set_attribute(key, value) }
       end
 
       private def active_tracer

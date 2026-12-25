@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "opentelemetry/sdk"
+require "ruby_llm"
 
 RSpec.describe SFL::LLM::OtelInstrumenter do
   let(:exporter) { OpenTelemetry::SDK::Trace::Export::InMemorySpanExporter.new }
@@ -31,6 +32,35 @@ RSpec.describe SFL::LLM::OtelInstrumenter do
     expect(span.name).to eq("context_synthesis.synthesize")
     expect(span.status.code).to eq(OpenTelemetry::Trace::Status::ERROR)
     expect(span.status.description).to include("RuntimeError")
+    expect(span.attributes).to include(
+      "sfl.error.class" => "RuntimeError",
+      "sfl.error.message" => "boom",
+      "langfuse.observation.status_message" => "boom"
+    )
     expect(span.events.map(&:name)).to eq(["exception"])
+  end
+
+  it "records Langfuse and GenAI generation attributes on the active span" do
+    tokens = RubyLLM::Tokens.new(input: 120, output: 45)
+    instrumenter.instrument("pass_two.provider_request", provider: "openrouter") do
+      described_class.record_generation(
+        provider: "openrouter", model: "dolphin-mistral", input: '{"prompt":"hi"}',
+        output: '{"mood":"declarative"}', wire_mode: :prompt_embedded, tokens:, finish_reason: "stop"
+      )
+    end
+
+    span = exporter.finished_spans.first
+    expect(span.attributes).to include(
+      "langfuse.observation.type" => "generation",
+      "gen_ai.system" => "openrouter",
+      "gen_ai.request.model" => "dolphin-mistral",
+      "langfuse.observation.model.name" => "dolphin-mistral",
+      "langfuse.observation.input" => '{"prompt":"hi"}',
+      "langfuse.observation.output" => '{"mood":"declarative"}',
+      "sfl.wire_mode" => "prompt_embedded",
+      "gen_ai.usage.input_tokens" => 120,
+      "gen_ai.usage.output_tokens" => 45,
+      "gen_ai.response.finish_reasons" => ["stop"]
+    )
   end
 end

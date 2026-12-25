@@ -46,6 +46,7 @@ module SFL
 
         chat = build_chat(provider, effective_params, instructions:, schema_hash:, mode:)
         response = chat.ask(prompt)
+        record_generation(provider, instructions, prompt, response, mode)
         reject_unusable!(response)
 
         data = decode_payload(response.content)
@@ -148,12 +149,26 @@ module SFL
       private def decode_payload(content)
         return stringify_keys(content) if content.is_a?(Hash)
 
-        JSON.parse(strip_fences_and_prose(content.to_s), create_additions: false)
+        cleaned = strip_fences_and_prose(content.to_s)
+        parse_json(cleaned)
       rescue JSON::ParserError => e
         raise ContractViolation.new(
           errors: [{ data_pointer: "", schema_pointer: "", type: "json_parse", detail: e.message }],
           raw_content: content
         )
+      end
+
+      private def record_generation(provider, instructions, prompt, response, mode)
+        raw_output = response.content.is_a?(String) ? response.content : JSON.generate(response.content)
+        OtelInstrumenter.record_generation(
+          provider:, model: @model, input: JSON.generate(instructions:, prompt:), output: raw_output,
+          wire_mode: mode, tokens: (response.tokens if response.respond_to?(:tokens)),
+          finish_reason: (response.finish_reason if response.respond_to?(:finish_reason))
+        )
+      end
+
+      private def parse_json(text)
+        JSON::VERSION.start_with?("2.") ? JSON.parse(text, create_additions: false) : JSON.parse(text)
       end
 
       private def strip_fences_and_prose(text)
