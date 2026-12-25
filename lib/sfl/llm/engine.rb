@@ -271,7 +271,6 @@ module SFL
       private def retryable?(error)
         return false if PROGRAMMER_ERRORS.any? { |klass| error.is_a?(klass) }
         return false if error.is_a?(Dry::Struct::Error)
-        return false if error.is_a?(LLM::MalformedResponse)
         return false if error.is_a?(LLM::ContractViolation)
         return true if RETRYABLE_ERRORS.any? { |klass| error.is_a?(klass) }
 

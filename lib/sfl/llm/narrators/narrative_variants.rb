@@ -4,9 +4,8 @@ module SFL
   module LLM
     module Narrators
       # Plain Ruby system-instruction descriptions for the three narrative
-      # generation variants (v0 baseline, v1 analytical prose, v2 v1 + grounding
-      # rules). Extracted verbatim from NarrativeSignatureV0/V1/V2 so narrative
-      # generation carries zero DSPy/Sorbet dependencies.
+      # generation variants (v0 baseline, v1 analytical prose, v2 structured
+      # positive-polarity provenance and grounding rules).
       module NarrativeVariants
         V0 = "Generate a synthesized narrative from the provided analysis digest."
 

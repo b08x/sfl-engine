@@ -9,7 +9,8 @@ module SFL
     # Shared structured-output gateway over RubyLLM (~> 2.1), Schematist, and
     # json_schemer. Builds an isolated per-call RubyLLM.context (never mutating
     # global RubyLLM.configure), enforces task parameter pinning parity with
-    # RequestPinning, selects wire mode from models.supported_parameters, strips
+    # global RubyLLM.configure), enforces per-task parameter pinning, selects
+    # wire mode from models.supported_parameters, strips
     # markdown fences/prose, parses with create_additions: false, and validates
     # string-keyed JSON against the contract before symbolizing keys.
     # rubocop:disable-next Metrics/ClassLength -- cohesive adapter encapsulating RubyLLM pinning, wire mode, and JSONSchemer validation
