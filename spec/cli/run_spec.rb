@@ -77,5 +77,32 @@ RSpec.describe SFL::CLI do
       expect { described_class.with_run(sink, stop_flag) { raise "boom" } }.to raise_error(RuntimeError, "boom")
       expect(run_log.rows["r1"][:status]).to eq("failed")
     end
+
+    it "flushes and shuts down LLM::Tracing in ensure" do
+      allow(SFL::LLM::Tracing).to receive(:flush)
+      allow(SFL::LLM::Tracing).to receive(:shutdown)
+
+      described_class.with_run(sink, stop_flag) { 0 }
+
+      expect(SFL::LLM::Tracing).to have_received(:flush)
+      expect(SFL::LLM::Tracing).to have_received(:shutdown)
+    end
+  end
+
+  describe ".build_collaborators" do
+    it "returns TimingInstrumenter alone when otel_instrumenter is nil" do
+      _logger, instrumenter, _breaker = described_class.build_collaborators
+
+      expect(instrumenter).to be_a(SFL::Core::Ports::TimingInstrumenter)
+    end
+
+    it "wraps TimingInstrumenter and otel_instrumenter in CompositeInstrumenter" do
+      otel = SFL::Core::Ports::Null::Instrumenter.new
+      _logger, instrumenter, _breaker = described_class.build_collaborators({}, otel_instrumenter: otel)
+
+      expect(instrumenter).to be_a(SFL::Core::Ports::CompositeInstrumenter)
+      expect(instrumenter.instrumenters.first).to be_a(SFL::Core::Ports::TimingInstrumenter)
+      expect(instrumenter.instrumenters.last).to eq(otel)
+    end
   end
 end

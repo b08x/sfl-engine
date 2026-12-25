@@ -73,6 +73,10 @@ RSpec.describe SFL::Boot do
         .to raise_error(SFL::Boot::Error, /SFL_NARRATIVE_VARIANT must be one of v0, v1, v2/)
     end
 
+    it "stores nil instrumenter when require_tracing is false" do
+      expect(boot(env: base_env).instrumenter).to be_nil
+    end
+
     it "lets SFL_TASK_NARRATIVE_GENERATION_* override the narrator without touching context_synthesis" do
       env = base_env.merge(
         "SFL_TASK_CONTEXT_SYNTHESIS_MODEL" => "openrouter/synth-model",

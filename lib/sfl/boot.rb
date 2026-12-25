@@ -97,7 +97,7 @@ module SFL
 
       llm_config, lm_factory, embedder, classifier = build_llm_collaborators(env, model_resolver) if require_llm
 
-      configure_tracing(env, tty:, input:) if require_tracing
+      instrumenter = configure_tracing(env, tty:, input:) if require_tracing
 
       spacy_model = resolve_spacy_model(env)
       pass1_command = resolve_pass1_command(spacy_model)
@@ -108,7 +108,7 @@ module SFL
       embedding_model = resolve_embedding_model(env)
 
       Result.new(db:, llm_config:, lm_factory:, embedder:, classifier:, pass1_command:, pass1_env:, spacy_model:,
-        api_debug_errors:, api_cors_origins:, narrative_variant:, model_resolver:, embedding_model:)
+        api_debug_errors:, api_cors_origins:, narrative_variant:, model_resolver:, embedding_model:, instrumenter:)
     end
 
     # Connects only when require_db; checks the schema after connecting only

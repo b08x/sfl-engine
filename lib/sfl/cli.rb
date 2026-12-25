@@ -453,7 +453,7 @@ module SFL
     # write-file sequence, ported verbatim from legacy's own run_context.
     module_function def run_context(query, options)
       boot_result = Boot.call(require_llm: true, require_tracing: !options[:disable_tracing])
-      logger, instrumenter, breaker = build_collaborators
+      logger, instrumenter, breaker = build_collaborators({}, otel_instrumenter: boot_result.instrumenter)
 
       synthesizer = Retrieval::ContextSynthesizer.new(
         retriever: Store::PgHybridRetriever.new(db: boot_result.db, embedder: boot_result.embedder),
@@ -594,6 +594,8 @@ module SFL
       result
     ensure
       sink.finish(status:)
+      LLM::Tracing.flush
+      LLM::Tracing.shutdown
     end
 
     # The dashboard shows turn progress itself, so the `progress turn=N
@@ -603,7 +605,7 @@ module SFL
     module_function def build_conversation_engine(
       boot_result, options, stop_flag, sink: Core::Ports::Null::ProgressSink.new, section_registry: nil
     )
-      logger, instrumenter, breaker = build_collaborators(options)
+      logger, instrumenter, breaker = build_collaborators(options, otel_instrumenter: boot_result.instrumenter)
       section_registry ||= build_section_registry(boot_result, options, logger)
       pipeline = build_pipeline(boot_result, options, breaker:, instrumenter:, logger:, section_registry:)
       review_queue_repo = options[:store] ? Store::PgReviewQueueRepository.new(boot_result.db) : nil
@@ -644,7 +646,7 @@ module SFL
     module_function def build_kb_source(
       boot_result, options, stop_flag, sink: Core::Ports::Null::ProgressSink.new, section_registry: nil
     )
-      logger, instrumenter, breaker = build_collaborators(options)
+      logger, instrumenter, breaker = build_collaborators(options, otel_instrumenter: boot_result.instrumenter)
       section_registry ||= build_section_registry(boot_result, options, logger)
       pipeline = build_pipeline(boot_result, options, breaker:, instrumenter:, logger:, section_registry:)
       review_queue_repo = options[:store] ? Store::PgReviewQueueRepository.new(boot_result.db) : nil
@@ -684,10 +686,11 @@ module SFL
     end
 
     # With the dashboard drawn, the log goes to its log panel instead of stderr.
-    module_function def build_collaborators(options = {})
+    module_function def build_collaborators(options = {}, otel_instrumenter: nil)
       dashboard = options[:dashboard]
       logger = Boot.logger(screen: dashboard && -> (level) { dashboard.logger(level:) })
-      instrumenter = Core::Ports::TimingInstrumenter.new
+      timing = Core::Ports::TimingInstrumenter.new
+      instrumenter = otel_instrumenter ? Core::Ports::CompositeInstrumenter.new(timing, otel_instrumenter) : timing
       breaker = Core::Ports::Null::Breaker.new
       [logger, instrumenter, breaker]
     end
