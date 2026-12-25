@@ -28,16 +28,23 @@ module SFL
             description: "Mood classification (#{Core::ClassificationRegistry.signature_description(:mood)})"
           number :modality_weight,
             minimum: 0.0, maximum: 1.0,
-            description: "Certainty 0.0-1.0 (0=weak/hedged, 1=strong/certain)"
+            description: "Certainty 0.0-1.0 (0=weak/hedged, 1=strong/certain; unmodalized assertions are 0.8-1.0. " \
+              "Only hedges/modals like might, perhaps, I think, or seems lower certainty; polarity like 'not' and " \
+              "contrastive connectives like 'however'/'but' do not)"
           number :tenor,
             minimum: 0.0, maximum: 1.0,
             description: "Formality 0.0-1.0 (0=informal, 1=formal)"
           string :speaker_attitude,
-            description: "Speaker attitude, e.g. neutral, positive, negative, skeptical, assertive"
+            description: "Speaker attitude, e.g. neutral, positive, negative, skeptical, assertive. " \
+              "Reflect explicit evaluative lexis, Attributes, or Epithets (e.g. 'unfortunate' -> negative); " \
+              "use neutral only when no evaluative stance is present"
           string :topical_theme,
             description: "Main starting point (Subject, fronted element, or Predicator)"
           optional :textual_theme,
-            description: "Conjunctions/connectives at start (e.g. however, therefore, and)" do
+            description: "Conjunctions/connectives (e.g. however, therefore, and, but, so) or structural relative " \
+              "pronouns (which, who, that, where) at start. A relative pronoun can be conflated with topical_theme; " \
+              "populate both fields when it serves both roles. Example: 'But of course this is...' -> " \
+              "textual_theme='But', interpersonal_theme='of course', topical_theme='this'" do
             string
           end
           optional :interpersonal_theme,
