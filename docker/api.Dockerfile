@@ -36,6 +36,14 @@ RUN pip install --no-cache-dir spacy~=3.8 click \
 
 WORKDIR /app
 
+# Add this BEFORE your "RUN bundle install" line
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libffi-dev \
+    libsystemd-dev \
+    build-essential \
+    libyaml-dev \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY Gemfile Gemfile.lock ./
 RUN bundle install
 
