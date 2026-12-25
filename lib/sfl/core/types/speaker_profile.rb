@@ -19,6 +19,7 @@ module SFL
         attribute :tenor_variance, FiniteFloat.constrained(Types::Float, gteq: 0.0).optional
         attribute :avg_modality, FiniteFloat.constrained(Types::Float, gteq: 0.0, lteq: 1.0).optional
         attribute :mood_distribution, Types::Hash.default({}.freeze)
+        attribute :clause_mood_distribution, Types::Hash.default({}.freeze)
         attribute :dominant_processes, Types::Hash.default({}.freeze)
       end
     end

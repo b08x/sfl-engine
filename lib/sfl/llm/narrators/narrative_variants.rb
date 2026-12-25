@@ -17,7 +17,12 @@ module SFL
           "turn marked [truncated] or [preview only] before drawing strong " \
           "conclusions from it. NEVER interpret " \
           "tenor/modality values from turns marked UNRELIABLE — " \
-          "describe those turns as unmeasured. Use the KEY MOMENTS entries " \
+          "describe those turns as unmeasured. Treat REASONING EVENTS as " \
+          "unmeasured internal reasoning (context only, never spoken stance " \
+          "or SFL metric evidence), note canceled callbacks in INTERACTION " \
+          "EVENTS, and treat metrics_confidence=low / disfluency=high as a " \
+          "surface production confound without asserting dictation or speaker " \
+          "intent. Use the KEY MOMENTS entries " \
           "as explicit evidence when describing pivots and anomalies in " \
           "the conversational arc. If the digest opens with a LOW " \
           "CONFIDENCE WARNING, state plainly in data_quality (and " \
@@ -46,6 +51,13 @@ module SFL
             `data_quality` before drawing strong conclusions from that turn.
           - Treat any turn marked `UNRELIABLE` as unmeasured: report its tenor and
             modality strictly as unmeasured and omit it from interpersonal inferences.
+          - Treat `REASONING EVENTS` strictly as unmeasured internal reasoning
+            (context only, never spoken stance or SFL metric evidence). Note
+            canceled callbacks in `INTERACTION EVENTS` as interactionally meaningful
+            unmeasured events.
+          - Treat `disfluency=high` / `metrics_confidence=low` as a surface
+            production confound on tenor/modality without inferring dictation,
+            input mode, or speaker intent.
           - Cite `KEY MOMENTS` entries directly as primary evidence when explaining
             pivots, shifts, or anomalies in the conversational arc.
           - When the digest opens with a `LOW CONFIDENCE WARNING`, state explicitly in

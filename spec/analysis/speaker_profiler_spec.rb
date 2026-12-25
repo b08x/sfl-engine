@@ -46,6 +46,20 @@ RSpec.describe SFL::Analysis::SpeakerProfiler do
       expect(profile.mood_distribution).to eq({ "declarative" => 0.667, "interrogative" => 0.333 })
     end
 
+    it "computes clause_mood_distribution from per-turn mood_counts without erasing embedded moods" do
+      turns = [
+        build_turn(dominant_mood: "declarative", mood_counts: { "declarative" => 3, "interrogative" => 1 }),
+        build_turn(dominant_mood: "declarative", mood_counts: { "declarative" => 1, "imperative" => 1 }),
+      ]
+
+      profile = described_class.new(turns).build_profile
+
+      expect(profile.mood_distribution).to eq({ "declarative" => 1.0 })
+      expect(profile.clause_mood_distribution).to eq(
+        { "declarative" => 0.667, "interrogative" => 0.167, "imperative" => 0.167 }
+      )
+    end
+
     it "aggregates dominant_processes by summing each turn's process_types counts" do
       turns = [
         build_turn(process_types: { "material" => 2, "mental" => 1 }),

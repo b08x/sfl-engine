@@ -125,7 +125,9 @@ module SFL
           key_moments: detect_key_moments(turns) + topic_shift_moments(topic_shifts),
           example_passages: detect_example_passages(turns),
           topic_labels:,
-          topic_evolution: topic_evolution(turns)
+          topic_evolution: topic_evolution(turns),
+          reasoning_events: source.respond_to?(:reasoning_events) ? source.reasoning_events : [],
+          interaction_events: source.respond_to?(:interaction_events) ? source.interaction_events : []
         )
       end
       # rubocop:enable Metrics/ParameterLists
@@ -267,11 +269,16 @@ module SFL
         build_turn(unit, turn_id, clauses, pre_turn, semantic_coherence_score)
       end
 
+      PROVENANCE_KEYS = %w[display_turn_id parent_msg_id chunk_index turn_origin timestamp_inherited].freeze
+
       private def build_turn(unit, turn_id, clauses, pre_turn, semantic_coherence_score)
         mood_counts = clauses.map { |c| c.interpersonal.mood }.tally
+        disfluency = DisfluencyScorer.call(unit.text)
+        provenance = unit.metadata.slice(*PROVENANCE_KEYS)
 
         Core::Types::ConversationTurn.new(
           turn_id:,
+          display_turn_id: unit.metadata["display_turn_id"],
           speaker: turn_speaker(unit),
           timestamp: unit.sent_at || Time.now,
           message_text: unit.text,
@@ -279,12 +286,16 @@ module SFL
           avg_tenor: mean(clauses.map { |c| c.interpersonal.tenor }),
           avg_modality: mean(clauses.map { |c| c.interpersonal.modality_weight }),
           dominant_mood: mood_counts.max_by { |_, count| count }&.first || "declarative",
+          mood_counts:,
           process_types: clauses.map { |c| c.ideational.process_type }.tally,
           participants: clauses.flat_map { |c| c.ideational.participants.map(&:text) }.uniq,
           tenor_shift: nil,
           topic_distribution: pre_turn&.topic_distribution,
           dominant_topic: pre_turn&.dominant_topic,
-          semantic_coherence_score:
+          semantic_coherence_score:,
+          provenance:,
+          disfluency:,
+          metrics_confidence: disfluency[:metrics_confidence]
         )
       end
       private def unwrap(result, section_id)

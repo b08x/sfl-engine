@@ -57,13 +57,15 @@ module AnalysisFactories
   # as build_annotated_clause above.
   def build_turn(
     turn_id: 1, speaker: "Alice", avg_tenor: 0.5, avg_modality: 0.5, dominant_mood: "declarative",
-    clauses: [], process_types: {}, participants: [], tenor_shift: nil, semantic_coherence_score: nil,
-    dominant_topic: nil, topic_distribution: nil, message_text: "text", timestamp: Time.now
+    mood_counts: {}, clauses: [], process_types: {}, participants: [], tenor_shift: nil,
+    semantic_coherence_score: nil, dominant_topic: nil, topic_distribution: nil,
+    message_text: "text", timestamp: Time.now, display_turn_id: nil,
+    provenance: {}, disfluency: nil, metrics_confidence: nil
   )
     SFL::Core::Types::ConversationTurn.new(
-      turn_id:, speaker:, timestamp:, message_text:, clauses:, avg_tenor:, avg_modality:, dominant_mood:,
-      process_types:, participants:, tenor_shift:, semantic_coherence_score:, dominant_topic:,
-      topic_distribution:
+      turn_id:, display_turn_id:, speaker:, timestamp:, message_text:, clauses:, avg_tenor:, avg_modality:,
+      dominant_mood:, mood_counts:, process_types:, participants:, tenor_shift:, semantic_coherence_score:,
+      dominant_topic:, topic_distribution:, provenance:, disfluency:, metrics_confidence:
     )
   end
   # rubocop:enable Metrics/ParameterLists

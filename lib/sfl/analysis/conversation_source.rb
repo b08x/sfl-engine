@@ -18,6 +18,8 @@ module SFL
     # dispatch, ConversationAnalyzer's section_id derivation
     # ("#{conversation_id}#turn-#{turn_id}"), and its audio-modality-gated
     # review-queue policy (#review_entry below).
+    # rubocop:disable Metrics/ClassLength -- native JSONL, subtitle-cue JSONL, and side-channel
+    # reasoning/interaction event accessors kept in one cohesive Source adapter.
     class ConversationSource
       include Core::Loaders::Source
 
@@ -33,7 +35,23 @@ module SFL
         @file_id = Core::Loaders::FileId.call(ref)
       end
 
+      PROVENANCE_KEYS = %i[display_turn_id parent_msg_id chunk_index turn_origin timestamp_inherited].freeze
+
       attr_reader :conversation_id
+
+      def reasoning_events
+        return [] unless jsonl?
+
+        records.select { |record| record.is_a?(Hash) && record[:record_type] == "reasoning_event" }
+          .map { |record| stringify_record(record) }
+      end
+
+      def interaction_events
+        return [] unless jsonl?
+
+        records.select { |record| record.is_a?(Hash) && record[:record_type] == "interaction_event" }
+          .map { |record| stringify_record(record) }
+      end
 
       # True for .srt/.vtt/.ass files and for cue-shaped JSONL (detected from
       # file content, memoized on first use).
@@ -157,16 +175,27 @@ module SFL
       end
 
       private def build_unit(turn_data, idx)
+        display_turn_id = turn_data[:display_turn_id]
+        section_suffix = display_turn_id || (idx + 1).to_s
+        metadata = { "conversation_id" => @conversation_id }
+        PROVENANCE_KEYS.each do |key|
+          metadata[key.to_s] = turn_data[key] if turn_data.key?(key)
+        end
+
         Core::Types::Unit.new(
-          section_id: "#{@file_id}#turn-#{idx + 1}",
+          section_id: "#{@file_id}#turn-#{section_suffix}",
           text: turn_data[:mes],
           speaker: turn_data[:name],
           document_key: @ref.path_hint || @conversation_id,
           source_path: @ref.path_hint,
           is_user: turn_data[:is_user],
           sent_at: parse_timestamp(turn_data[:send_date]),
-          metadata: { "conversation_id" => @conversation_id }
+          metadata:
         )
+      end
+
+      private def stringify_record(record)
+        record.except(:record_type).transform_keys(&:to_s)
       end
 
       private def parse_timestamp(value)
@@ -175,5 +204,6 @@ module SFL
         Time.now
       end
     end
+    # rubocop:enable Metrics/ClassLength
   end
 end

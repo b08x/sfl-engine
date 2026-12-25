@@ -29,6 +29,8 @@ module SFL
           topic_labels: result.topic_labels,
           topic_evolution: result.topic_evolution,
           key_moments: format_key_moments,
+          reasoning_events: result.reasoning_events,
+          interaction_events: result.interaction_events,
         }.merge(profiles_key => format_speaker_profiles)
       end
       # This formatter serves both `conversation` and `documentation`
@@ -124,6 +126,7 @@ module SFL
         result.turns.map do |turn|
           {
             turn_id: turn.turn_id,
+            display_turn_id: turn.display_turn_id,
             speaker: turn.speaker,
             timestamp: turn.timestamp.iso8601,
             preview: turn.message_text[0, PREVIEW_LENGTH],
@@ -131,6 +134,7 @@ module SFL
             avg_tenor: turn.avg_tenor,
             avg_modality: turn.avg_modality,
             dominant_mood: turn.dominant_mood,
+            mood_counts: turn.mood_counts,
             tenor_shift: turn.tenor_shift,
             clause_count: turn.clauses.size,
             defaulted_count: turn.clauses.count { |c| c.interpersonal.annotation_source != "llm" },
@@ -139,6 +143,9 @@ module SFL
             dominant_topic: turn.dominant_topic,
             topic_distribution: turn.topic_distribution,
             semantic_coherence_score: turn.semantic_coherence_score,
+            provenance: turn.provenance,
+            disfluency: turn.disfluency,
+            metrics_confidence: turn.metrics_confidence,
             clauses: format_clauses(turn.clauses),
           }
         end
@@ -180,6 +187,7 @@ module SFL
             tenor_variance: profile.tenor_variance,
             avg_modality: profile.avg_modality,
             mood_distribution: profile.mood_distribution,
+            clause_mood_distribution: profile.clause_mood_distribution,
             dominant_processes: profile.dominant_processes,
           }
         end

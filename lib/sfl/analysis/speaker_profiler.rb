@@ -25,6 +25,7 @@ module SFL
           turn_count: turns.count,
           **tenor_aggregates,
           mood_distribution: calculate_mood_distribution,
+          clause_mood_distribution: calculate_clause_mood_distribution,
           dominant_processes: aggregate_process_types
         )
       end
@@ -72,6 +73,16 @@ module SFL
         end
 
         total = turns.count.to_f
+        mood_counts.transform_values { |count| (count / total).round(3) }
+      end
+
+      private def calculate_clause_mood_distribution
+        mood_counts = turns.each_with_object(Hash.new(0)) do |turn, totals|
+          turn.mood_counts.each { |mood, count| totals[mood.to_s] += count }
+        end
+        total = mood_counts.values.sum.to_f
+        return {} if total.zero?
+
         mood_counts.transform_values { |count| (count / total).round(3) }
       end
 

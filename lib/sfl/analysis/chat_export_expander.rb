@@ -83,19 +83,44 @@ module SFL
         end
       end
 
+      PROVENANCE_KEYS = %w[display_turn_id parent_msg_id chunk_index turn_origin timestamp_inherited].freeze
+
       # collect sequence; splitting further would only relocate, not reduce, this.
       module_function def write_per_conversation_jsonl(loader, dest_dir, source_type)
         entries = {}
         loader.each_unit do |unit|
           conversation_id = unit.metadata.fetch("conversation_id")
           entry = entries[conversation_id] ||= build_entry(unit, dest_dir, source_type)
-          entry[:io].puts(JSON.dump(
-            name: unit.speaker, mes: unit.text, send_date: unit.sent_at&.iso8601, is_user: unit.is_user
-          ))
+          entry[:io].puts(JSON.dump(turn_jsonl_payload(unit)))
         end
 
+        append_side_channel_events(loader, entries)
         entries.each_value { |entry| entry[:io].close }
         entries.each_value.map { |entry| entry.slice(:path, :source_type, :label) }
+      end
+
+      module_function def turn_jsonl_payload(unit)
+        payload = { name: unit.speaker, mes: unit.text, send_date: unit.sent_at&.iso8601, is_user: unit.is_user }
+        PROVENANCE_KEYS.each do |key|
+          payload[key.to_sym] = unit.metadata[key] if unit.metadata.key?(key)
+        end
+        payload
+      end
+
+      module_function def append_side_channel_events(loader, entries)
+        write_event_stream(entries, loader.reasoning_events, "reasoning_event") if loader.respond_to?(:reasoning_events)
+        return unless loader.respond_to?(:interaction_events)
+
+        write_event_stream(entries, loader.interaction_events, "interaction_event")
+      end
+
+      module_function def write_event_stream(entries, events, record_type)
+        Array(events).each do |event|
+          entry = entries[event["conversation_id"]]
+          next unless entry
+
+          entry[:io].puts(JSON.dump(event.merge("record_type" => record_type)))
+        end
       end
       # The id-fragment suffix is load-bearing, not cosmetic: two
       # conversations can share a title (a common real-export shape —

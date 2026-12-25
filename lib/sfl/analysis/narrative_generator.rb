@@ -67,7 +67,8 @@ module SFL
         PREVIEW_LENGTH = 200
         DEFAULT_MAX_DIGEST_CHARS = 200_000
 
-        attr_reader :metadata, :speaker_profiles, :correlations, :insights, :turns, :key_moments
+        attr_reader :metadata, :speaker_profiles, :correlations, :insights, :turns, :key_moments,
+          :reasoning_events, :interaction_events
 
         # @param result [Core::Types::AnalysisResult]
         # @return [Digest]
@@ -78,7 +79,9 @@ module SFL
             correlations: deep_stringify(result.correlations),
             insights: result.insights,
             turns: turn_rows(result.turns),
-            key_moments: deep_stringify(key_moment_rows(result.key_moments))
+            key_moments: deep_stringify(key_moment_rows(result.key_moments)),
+            reasoning_events: deep_stringify(result.reasoning_events),
+            interaction_events: deep_stringify(result.interaction_events)
           )
         end
 
@@ -86,7 +89,18 @@ module SFL
         REQUIRED_TURN_KEYS = %w[
           turn_id speaker preview avg_tenor avg_modality dominant_mood clause_count defaulted_count
         ].freeze
-        OPTIONAL_TURN_KEYS = %w[tenor_shift semantic_coherence_score message_text process_types speaker_attitudes].freeze
+        OPTIONAL_TURN_KEYS = %w[
+          tenor_shift
+          semantic_coherence_score
+          message_text
+          process_types
+          speaker_attitudes
+          display_turn_id
+          mood_counts
+          provenance
+          disfluency
+          metrics_confidence
+        ].freeze
 
         # Builds a digest from a report JSON written by Formatters::JSONFormatter,
         # so `narrate` can run on a saved report without re-running the analysis.
@@ -117,7 +131,9 @@ module SFL
             correlations: parsed.fetch("correlations", {}),
             insights: parsed.fetch("insights", []),
             turns: turns.map { |row| row.slice(*REQUIRED_TURN_KEYS, *OPTIONAL_TURN_KEYS) },
-            key_moments: parsed["key_moments"] || []
+            key_moments: parsed["key_moments"] || [],
+            reasoning_events: parsed["reasoning_events"] || [],
+            interaction_events: parsed["interaction_events"] || []
           )
         end
 
@@ -142,11 +158,13 @@ module SFL
           turns.map do |t|
             {
               "turn_id" => t.turn_id,
+              "display_turn_id" => t.display_turn_id,
               "speaker" => t.speaker,
               "preview" => t.message_text[0, PREVIEW_LENGTH],
               "avg_tenor" => t.avg_tenor,
               "avg_modality" => t.avg_modality,
               "dominant_mood" => t.dominant_mood,
+              "mood_counts" => deep_stringify(t.mood_counts),
               "tenor_shift" => t.tenor_shift,
               "clause_count" => t.clauses.size,
               "defaulted_count" => defaulted_count(t.clauses),
@@ -154,6 +172,9 @@ module SFL
               "message_text" => t.message_text,
               "process_types" => t.clauses.map { |c| c.ideational.process_type }.tally,
               "speaker_attitudes" => non_neutral_attitudes(t.clauses),
+              "provenance" => deep_stringify(t.provenance),
+              "disfluency" => deep_stringify(t.disfluency),
+              "metrics_confidence" => t.metrics_confidence,
             }
           end
         end
@@ -213,13 +234,19 @@ module SFL
         end
 
         # attr_reader'd field, ported verbatim from legacy's own Digest#initialize.
-        def initialize(metadata:, speaker_profiles:, correlations:, insights:, turns:, key_moments: [])
+        # rubocop:disable Metrics/ParameterLists -- snapshot value object mirrors AnalysisResult fields.
+        def initialize(metadata:, speaker_profiles:, correlations:, insights:, turns:,
+          key_moments: [], reasoning_events: [], interaction_events: []
+        )
+          # rubocop:enable Metrics/ParameterLists
           @metadata = metadata
           @speaker_profiles = speaker_profiles
           @correlations = correlations
           @insights = insights
           @turns = turns
           @key_moments = key_moments
+          @reasoning_events = reasoning_events
+          @interaction_events = interaction_events
         end
 
         def source
@@ -235,6 +262,8 @@ module SFL
 
           text = "#{header}== TURNS (in order) ==\n" \
             "#{turns.map { |t| turn_line(t, per_turn_cap:) }.join("\n\n")}\n"
+          text += interaction_events_section
+          text += reasoning_events_section
           text += footer unless footer.empty?
           text
         end
@@ -254,6 +283,30 @@ module SFL
             #{insights.join("\n")}
 
           TEXT
+        end
+
+        private def interaction_events_section
+          return "" if interaction_events.nil? || interaction_events.empty?
+
+          lines = interaction_events.map do |event|
+            detail = event["status"] ? "status=#{event['status']}" : "unmeasured"
+            parent = event["parent_turn_number"] || "?"
+            chunk = event["chunk_index"] || "?"
+            question = event["question"] ? " question=#{event['question'].inspect}" : ""
+            "[#{event['event_type']}] parent=#{parent} chunk=#{chunk} #{detail}#{question}"
+          end
+          "\n== INTERACTION EVENTS (unmeasured) ==\n#{lines.join("\n")}\n"
+        end
+
+        private def reasoning_events_section
+          return "" if reasoning_events.nil? || reasoning_events.empty?
+
+          lines = reasoning_events.map do |event|
+            parent = event["parent_turn_number"] || "?"
+            chunk = event["chunk_index"] || "?"
+            "[unmeasured internal reasoning] parent=#{parent} chunk=#{chunk}: #{event['text']}"
+          end
+          "\n== REASONING EVENTS (unmeasured internal reasoning) ==\n#{lines.join("\n")}\n"
         end
 
         private def key_moments_section
@@ -295,13 +348,16 @@ module SFL
         private def turn_line(row, per_turn_cap: nil)
           defaulted_pct =
             row["clause_count"].to_i.positive? ? row["defaulted_count"].to_f / row["clause_count"] : 0.0
-          line = "turn #{row['turn_id']} [#{row['speaker']}] mood=#{row['dominant_mood']} " \
+          label = row["display_turn_id"] || row["turn_id"]
+          line = "turn #{label} [#{row['speaker']}] mood=#{row['dominant_mood']} " \
             "tenor=#{row['avg_tenor']} modality=#{row['avg_modality']} " \
             "shift=#{row['tenor_shift'].inspect} " \
             "clauses=#{row['clause_count']} defaulted=#{row['defaulted_count']}"
+          line += " moods=#{format_tally(row['mood_counts'])}" if row["mood_counts"]&.any?
           line += " coherence=#{row['semantic_coherence_score']}" if row["semantic_coherence_score"]
           line += " processes=#{format_tally(row['process_types'])}" if row["process_types"]&.any?
           line += " attitudes=#{format_tally(row['speaker_attitudes'])}" if row["speaker_attitudes"]&.any?
+          line += " disfluency=high(rate=#{row.dig('disfluency', 'rate')}) metrics_confidence=low" if row.dig("disfluency", "flag") == "high"
           line += " UNRELIABLE (#{(defaulted_pct * 100).round}% fallback)" if defaulted_pct > UNRELIABLE_THRESHOLD
           "#{line}\n#{format_turn_body(row, per_turn_cap)}"
         end

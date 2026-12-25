@@ -16,6 +16,8 @@ module SFL
         attribute :example_passages, Types::Array.of(ExamplePassage).default([].freeze)
         attribute :topic_labels, Types::Hash.optional.default(nil)
         attribute :topic_evolution, Types::Array.of(Types::Hash).default([].freeze)
+        attribute :reasoning_events, Types::Array.of(Types::Hash).default([].freeze)
+        attribute :interaction_events, Types::Array.of(Types::Hash).default([].freeze)
       end
     end
   end
