@@ -11,8 +11,11 @@ module SFL
 
         V1 = "Write an interpretive analytical narrative of a " \
           "conversation analyzed with Systemic Functional Linguistics. " \
-          "Ground every claim in the supplied statistics; quote message " \
-          "previews where they illustrate a point. NEVER interpret " \
+          "Ground every claim in the supplied statistics; quote full turn " \
+          "text in context where it illustrates a point, never isolating an " \
+          "opening phrase or quoted passage as a speaker's stance. Flag any " \
+          "turn marked [truncated] or [preview only] before drawing strong " \
+          "conclusions from it. NEVER interpret " \
           "tenor/modality values from turns marked UNRELIABLE — " \
           "describe those turns as unmeasured. Use the KEY MOMENTS entries " \
           "as explicit evidence when describing pivots and anomalies in " \
@@ -36,7 +39,11 @@ module SFL
 
           ## Evidence and Provenance Rules
           - Anchor every analytical claim to a specific statistic from the digest,
-            supporting key points with verbatim quotes from the message previews.
+            supporting key points with verbatim quotes from the full turn text.
+          - Interpret sensitive or sharp phrasing only across the entire turn; do
+            not isolate an opening fragment, hypothetical, or quoted text as the
+            speaker's stance. Note any `[truncated]` or `[preview only]` marker in
+            `data_quality` before drawing strong conclusions from that turn.
           - Treat any turn marked `UNRELIABLE` as unmeasured: report its tenor and
             modality strictly as unmeasured and omit it from interpersonal inferences.
           - Cite `KEY MOMENTS` entries directly as primary evidence when explaining

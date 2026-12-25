@@ -56,6 +56,13 @@ RSpec.describe SFL::Formatters::JSONFormatter do
       expect(parsed[:turns].first[:preview]).to eq(turn.message_text[0, described_class::PREVIEW_LENGTH])
     end
 
+    it "includes full message_text, process_types, and speaker_attitudes in each turn" do
+      turn_json = parsed[:turns].first
+      expect(turn_json[:message_text]).to eq(turn.message_text)
+      expect(turn_json[:process_types]).to eq(material: 2)
+      expect(turn_json[:speaker_attitudes]).to eq({})
+    end
+
     it "serializes reasoning_trace only for clauses that have one, with Time stringified" do
       clauses = parsed[:turns].first[:clauses]
       traced = clauses.find { |c| c[:id] == traced_clause.id }

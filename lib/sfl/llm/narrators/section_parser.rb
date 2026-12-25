@@ -22,8 +22,10 @@ module SFL
           takeaways: ["Takeaways", "Three to five grounded conclusions"],
         }.freeze
 
-        # Matches a heading line: "## Heading", "### Heading", or "**Heading**".
-        HEADING_PATTERN = /\A\s*(?:\#{1,6}\s+|\*\*)\**\s*([A-Za-z][A-Za-z _]*?)[\s:*]*\z/
+        # Matches a heading line: "## Heading", "## 1. Heading", "**Heading:**",
+        # "**1. Heading:**", "1. **Heading**:", "## Heading: echoed intent", or "Heading:".
+        HEADING_PATTERN = /\A\s*(?:\#{1,6}\s+(?:\d+[.)]\s*)?|\d+[.)]\s+\*{0,2}|\*{2}(?:\d+[.)]\s*)?)([A-Za-z][A-Za-z &_]*?)(?:[\s*]*:.*|[\s*]*)\z/
+        PLAIN_LABEL_PATTERN = /\A\s*([A-Za-z][A-Za-z &_]*?):\s*\z/
         HEADING_KEYS = SECTIONS.keys.to_h { |key| [key.to_s, key] }.freeze
 
         # @param text [String] the narrator's response text
@@ -42,17 +44,23 @@ module SFL
           end
           sections = SECTIONS.keys.to_h { |key| [key, found.fetch(key, "").strip] }
           missing = sections.select { |_key, body| body.empty? }.keys
-          raise MissingSectionsError, "narrator response missing sections #{missing.join(', ')} (content_chars #{text.to_s.length})" if missing.any?
+          if missing.any?
+            preview = text.to_s.strip.lines.first(3).map(&:strip).join(" | ")[0, 160]
+            raise MissingSectionsError,
+              "narrator response missing sections #{missing.join(', ')} (content_chars #{text.to_s.length}; starts: #{preview.inspect})"
+          end
 
           sections
         end
 
         # @return [Symbol, nil] the section key the line heads, or nil
         module_function def heading_key(line)
-          match = HEADING_PATTERN.match(line)
+          cleaned = line.chomp
+          match = HEADING_PATTERN.match(cleaned) || PLAIN_LABEL_PATTERN.match(cleaned)
           return nil unless match
 
-          HEADING_KEYS[match[1].downcase.gsub(/[^a-z]+/, "_").delete_prefix("_").delete_suffix("_")]
+          normalized = match[1].downcase.gsub("&", " and ").gsub(/[^a-z]+/, "_").delete_prefix("_").delete_suffix("_")
+          HEADING_KEYS[normalized]
         end
       end
     end

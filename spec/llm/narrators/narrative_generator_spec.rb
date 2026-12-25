@@ -241,6 +241,18 @@ RSpec.describe SFL::LLM::Narrators::NarrativeGenerator do
         model: "test-model", finish_reason: :stop, content_chars: valid_text.length)
     end
 
+    it "instruments the call via the injected instrumenter" do
+      instrumenter = instance_spy(SFL::Core::Ports::Instrumenter)
+      allow(instrumenter).to receive(:instrument).and_yield
+      traced = described_class.new(**credentials, params:, logger:, instrumenter:)
+
+      traced.call("digest")
+
+      expect(instrumenter).to have_received(:instrument).with(
+        "narrative.generate", provider: :test_provider, model: "test-model", variant: :v1, digest_chars: 6
+      )
+    end
+
     context "when the model refuses (stop_reason refusal)" do
       let(:raw) { double(body: { "stop_reason" => "refusal", "content" => [{ "type" => "text" }] }) }
       let(:response) do

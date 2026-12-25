@@ -76,6 +76,68 @@ RSpec.describe SFL::LLM::Narrators::SectionParser do
     expect { described_class.call(text) }.to raise_error(described_class::MissingSectionsError, /data_quality/)
   end
 
+  it "accepts numbered headings, ampersands, and plain colon labels" do
+    text = <<~TEXT
+      ## 1. Overview
+      A planning call.
+
+      ## 2. Cast & Roles
+      Robert and Ana.
+
+      **3. Interpersonal dynamics:**
+      Collaborative.
+
+      4. **Conversational arc**:
+      Opens and closes cleanly.
+
+      Data quality:
+      All turns measured.
+
+      6) **Takeaways**
+      Ship the fix.
+    TEXT
+
+    expect(described_class.call(text)).to include(
+      overview: "A planning call.",
+      cast_and_roles: "Robert and Ana.",
+      interpersonal_dynamics: "Collaborative.",
+      conversational_arc: "Opens and closes cleanly.",
+      data_quality: "All turns measured.",
+      takeaways: "Ship the fix."
+    )
+  end
+
+  it "accepts headings that echo the instruction subtitle after a colon" do
+    text = <<~TEXT
+      ## Overview: What this conversation is: topic, participants, setting
+      A 48-turn exchange.
+
+      ## Cast and roles: Each speaker's role as the grammar reveals it
+      User and assistant.
+
+      ## Interpersonal dynamics: Tenor/modality patterns and shifts between speakers
+      Shifts mid-conversation.
+
+      ## Conversational arc: Phases, pivots, and how the interaction resolves
+      Follows a clear arc.
+
+      ## Data quality: Annotation coverage caveats; which turns are unmeasured
+      Coverage notes.
+
+      ## Takeaways: Three to five grounded conclusions
+      Key takeaways.
+    TEXT
+
+    expect(described_class.call(text)[:overview]).to eq("A 48-turn exchange.")
+  end
+
+  it "includes a short response preview in MissingSectionsError" do
+    expect { described_class.call("Here is my analysis:\nNo headings here.\n") }.to raise_error(
+      described_class::MissingSectionsError,
+      /starts: "Here is my analysis:/
+    )
+  end
+
   it "is an analysis narrative error, so the analysis layer does not wrap it" do
     expect(described_class::MissingSectionsError.ancestors).to include(SFL::Analysis::NarrativeError)
   end

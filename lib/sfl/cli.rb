@@ -57,6 +57,8 @@ module SFL
                                       unrecognized files for review. Stores
                                       clauses, documents and sections.
         context "<query>"            Query stored clauses, synthesize an answer
+        narrate <report.json>        Generate narrative_report.md from a saved
+                                      conversation_analysis.json (no Postgres)
 
       Common options:
         --output-dir DIR             Where to write reports [./output/latest]
@@ -115,7 +117,7 @@ module SFL
     module_function def parse(argv)
       argv = argv.dup
       command = argv.shift&.tr("-", "_")&.to_sym
-      unless %i[conversation documentation knowledge_base ingest context].include?(command)
+      unless %i[conversation documentation knowledge_base ingest context narrate].include?(command)
         raise UsageError, "Unknown subcommand: #{command}\n\n#{USAGE}"
       end
 
@@ -207,6 +209,31 @@ module SFL
         add_tracing_option(opt, options)
       end.parse!(argv)
       options
+    end
+
+    module_function def parse_narrate_options(argv)
+      options = { output_dir: nil }
+      OptionParser.new do |opt|
+        opt.on("--output-dir DIR") { |v| options[:output_dir] = v }
+        add_tracing_option(opt, options)
+      end.parse!(argv)
+      options
+    end
+
+    module_function def run_narrate(input, options)
+      raise UsageError, "narrate requires a path to a saved report JSON\n\n#{USAGE}" if input.nil? || input.strip.empty?
+      raise UsageError, "Report file not found: #{input}" unless File.file?(input)
+
+      parsed = JSON.parse(File.read(input))
+      digest = Analysis::NarrativeGenerator::Digest.from_json(parsed)
+      boot_result = Boot.call(require_llm: true, require_tracing: !options[:disable_tracing], require_db: false)
+      output_dir = options[:output_dir] || File.dirname(input)
+      generate_narrative(digest, output_dir, boot_result, options) ? 0 : 1
+    rescue JSON::ParserError => e
+      raise UsageError, "Invalid JSON in #{input}: #{e.message}"
+    ensure
+      LLM::Tracing.flush
+      LLM::Tracing.shutdown
     end
 
     module_function def parse_context_options(argv)
@@ -754,19 +781,27 @@ module SFL
       end
 
       digest = Analysis::NarrativeGenerator::Digest.from_result(result)
+      generate_narrative(digest, output_dir, boot_result, options)
+    end
+
+    module_function def generate_narrative(digest, output_dir, boot_result, options)
       narrator = LLM::Narrators::NarrativeGenerator.new(
         **boot_result.lm_factory.credentials_for(:narrative_generation),
         variant: boot_result.narrative_variant || LLM::Narrators::NarrativeGenerator::DEFAULT_VARIANT,
         params: boot_result.llm_config.for(:narrative_generation).params,
-        logger: build_collaborators(options).first
+        logger: build_collaborators(options).first,
+        instrumenter: boot_result.instrumenter || Core::Ports::Null::Instrumenter.new
       )
       report = Analysis::NarrativeGenerator.new(narrator:).generate(digest)
       grounding = Analysis::DigestGroundingChecker.new.check(report_sections(report), digest)
+      FileUtils.mkdir_p(output_dir)
       path = File.join(output_dir, "narrative_report.md")
       Formatters::NarrativeFormatter.new(report, grounding:).write_to(path)
       puts "  NARRATIVE: #{path}"
+      true
     rescue Analysis::NarrativeError => e
       warn "[WARN] narrative generation failed: #{e.message}"
+      false
     end
     # The six narrative sections, keyed as the grounding checker expects.
     module_function def report_sections(report)

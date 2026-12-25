@@ -127,18 +127,28 @@ module SFL
             speaker: turn.speaker,
             timestamp: turn.timestamp.iso8601,
             preview: turn.message_text[0, PREVIEW_LENGTH],
+            message_text: turn.message_text,
             avg_tenor: turn.avg_tenor,
             avg_modality: turn.avg_modality,
             dominant_mood: turn.dominant_mood,
             tenor_shift: turn.tenor_shift,
             clause_count: turn.clauses.size,
             defaulted_count: turn.clauses.count { |c| c.interpersonal.annotation_source != "llm" },
+            process_types: turn.clauses.map { |c| c.ideational.process_type }.tally,
+            speaker_attitudes: non_neutral_attitudes(turn.clauses),
             dominant_topic: turn.dominant_topic,
             topic_distribution: turn.topic_distribution,
             semantic_coherence_score: turn.semantic_coherence_score,
             clauses: format_clauses(turn.clauses),
           }
         end
+      end
+
+      private def non_neutral_attitudes(clauses)
+        clauses
+          .filter_map { |c| c.interpersonal.speaker_attitude&.strip&.downcase }
+          .reject { |att| att.empty? || att == "neutral" }
+          .tally
       end
       # Per-clause reasoning_trace, the only clause-level field this report
       # exposes today. `nil` for fallback/stub clauses (no trace was ever

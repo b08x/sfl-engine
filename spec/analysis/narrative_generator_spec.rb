@@ -124,6 +124,55 @@ RSpec.describe SFL::Analysis::NarrativeGenerator do
 
         expect(digest.to_text).not_to include("LOW CONFIDENCE WARNING")
       end
+
+      it "renders full turn text plus process_types and non-neutral speaker_attitudes instead of a 200-char preview" do
+        long_text = "#{'Opening sharp remark. ' * 12}Final qualifying conclusion."
+        base_neg = build_annotated_clause(process_type: "relational")
+        base_neu = build_annotated_clause(id: "c2", process_type: "mental")
+        neg_clause = base_neg.new(interpersonal: base_neg.interpersonal.new(speaker_attitude: "negative"))
+        neu_clause = base_neu.new(interpersonal: base_neu.interpersonal.new(speaker_attitude: "neutral"))
+        result = build_analysis_result(
+          metadata: { conversation_id: "conv-4" },
+          turns: [build_turn(turn_id: 1, message_text: long_text, clauses: [neg_clause, neu_clause])]
+        )
+
+        text = described_class.from_result(result).to_text
+
+        expect(text).to include("Final qualifying conclusion.")
+        expect(text).to include("processes=relational:1,mental:1")
+        expect(text).to include("attitudes=negative:1")
+      end
+
+      it "marks legacy preview-only turns explicitly" do
+        legacy = described_class.from_json(
+          "metadata" => { "conversation_id" => "conv-legacy" },
+          "turns" => [
+            {
+              "turn_id" => 1,
+              "speaker" => "A",
+              "preview" => "short snippet",
+              "avg_tenor" => 0.5,
+              "avg_modality" => 0.5,
+              "dominant_mood" => "declarative",
+              "clause_count" => 1,
+              "defaulted_count" => 0,
+            },
+          ]
+        )
+
+        expect(legacy.to_text).to include("[preview only: full turn text unavailable]: short snippet")
+      end
+
+      it "marks budget-truncated turns explicitly" do
+        full = described_class.from_result(
+          build_analysis_result(
+            metadata: { conversation_id: "conv-cap" },
+            turns: [build_turn(turn_id: 1, message_text: "x" * 1000, clauses: [build_annotated_clause])]
+          )
+        )
+
+        expect(full.to_text(max_chars: 250)).to include("[truncated: 200 of 1000 chars shown]")
+      end
     end
   end
 end

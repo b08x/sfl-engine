@@ -13,6 +13,7 @@ module SFL
       # on the :narrative_generation TaskConfig). The sections
       # are parsed from headed text by SectionParser, so no JSON is requested
       # or prefilled.
+      # rubocop:disable-next Metrics/ClassLength -- cohesive RubyLLM adapter with per-call context, tracing, and refusal diagnostics
       class NarrativeGenerator
         # The model refused (stop_reason "refusal"). Subclasses
         # Analysis::NarrativeError so NarrativeGenerator#generate re-raises it
@@ -49,11 +50,12 @@ module SFL
         #   :reasoning_effort (as the thinking effort) are applied, each only
         #   when set; :seed raises ConfigurationError at #call.
         # @param logger [Core::Ports::Logger] structured log sink
+        # @param instrumenter [Core::Ports::Instrumenter] OTel/Langfuse span sink
         # @raise [ArgumentError] for an unknown variant
         # rubocop:disable Metrics/ParameterLists -- keyword-only signature pinned by the caller's CONTRACT;
         # LMFactory#credentials_for splats provider/model/api_key/api_base into it.
         def initialize(provider:, model:, api_key:, api_base: nil, variant: DEFAULT_VARIANT, params: {},
-          logger: Core::Ports::Null::Logger.new
+          logger: Core::Ports::Null::Logger.new, instrumenter: Core::Ports::Null::Instrumenter.new
         )
           @variant_description = NarrativeVariants::VARIANTS.fetch(variant) do
             raise ArgumentError, "unknown narrative variant #{variant.inspect}"
@@ -65,6 +67,7 @@ module SFL
           @api_base = api_base
           @params = params
           @logger = logger
+          @instrumenter = instrumenter
         end
         # rubocop:enable Metrics/ParameterLists
 
@@ -81,7 +84,12 @@ module SFL
           reject_unsupported_params!
           model = @model
           logger.info("narrative request", provider:, model:, variant: @variant, digest_chars: digest_text.length)
-          response = build_chat(provider, model).ask(digest_text)
+          response = instrumenter.instrument("narrative.generate", provider:, model:, variant: @variant,
+            digest_chars: digest_text.length) do
+            reply = build_chat(provider, model).ask(digest_text)
+            record_generation(provider, model, digest_text, reply)
+            reply
+          end
           reject_unusable!(response)
           sections = SectionParser.call(response.content)
           logger.info("narrative generated", provider:, model:, finish_reason: response.finish_reason,
@@ -89,7 +97,15 @@ module SFL
           sections
         end
 
-        private attr_reader :logger
+        private attr_reader :logger, :instrumenter
+
+        private def record_generation(provider, model, digest_text, response)
+          OtelInstrumenter.record_generation(
+            provider:, model:, input: digest_text, output: response.content.to_s,
+            tokens: (response.tokens if response.respond_to?(:tokens)),
+            finish_reason: (response.finish_reason if response.respond_to?(:finish_reason))
+          )
+        end
 
         # @return [Symbol] the configured provider as a RubyLLM provider key
         # @raise [ConfigurationError] when RubyLLM has no provider with that name
@@ -143,10 +159,11 @@ module SFL
         end
 
         private def instructions
-          outline = SectionParser::SECTIONS.map { |_key, (heading, intent)| "- ## #{heading}: #{intent}" }.join("\n")
+          outline = SectionParser::SECTIONS.map { |_key, (heading, intent)| "- \"## #{heading}\" — #{intent}" }.join("\n")
           "#{@variant_description}\n\n" \
-            "Write exactly these six sections, in this order. Begin each one with its heading line " \
-            "(for example \"## Overview\"), and write nothing before the first heading:\n#{outline}"
+            "Write exactly these six sections, in this order. Put only the heading on its own line " \
+            "(for example \"## Overview\"), do not append the description to the heading line, " \
+            "and write nothing before the first heading:\n#{outline}"
         end
 
         # The API stops on a refusal and can return no text block; both reach
