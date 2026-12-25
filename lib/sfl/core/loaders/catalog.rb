@@ -27,6 +27,7 @@ module SFL
           registry.register(:chatgpt_export) { |ref:, **o| ChatgptExportSource.new(ref, **o) }
           registry.register(:claude_export) { |ref:, **o| ClaudeExportSource.new(ref, **o) }
           registry.register(:mistral_export) { |ref:, **o| MistralExportSource.new(ref, **o) }
+          registry.register(:dialpad_transcript) { |ref:, **o| DialpadTranscriptSource.new(ref, **o) }
         end
 
         # Loaders whose factories require additional mandatory kwargs.

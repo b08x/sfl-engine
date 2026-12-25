@@ -12,17 +12,19 @@ module SFL
     module DeterministicRules
       NATIVE_CHAT_EXTENSIONS = %w[.jsonl .srt .vtt .ass].freeze
 
-      # Basename-narrow rules for the two registered loaders
-      # (features/registration.feature): "transcription_*.txt" and
-      # "image-*.meta.yaml" only — the same shell-glob semantics as a
-      # prefix plus a suffix match on the basename. A broad
-      # ".txt => transcription" rule would capture every non-transcription
-      # text file in the vault, so ordinary .txt/.yaml/.meta.yaml names
-      # keep falling through to Core::Ports::Classifier exactly as before.
+      # Basename-narrow rules for registered loaders
+      # (features/registration.feature): "transcription_*.txt",
+      # "image-*.meta.yaml", and "dialpad_transcript_*.csv" only — the same
+      # shell-glob semantics as a prefix plus a suffix match on the basename.
+      # A broad ".txt => transcription" rule would capture every
+      # non-transcription text file in the vault, so ordinary .txt/.yaml/.csv
+      # names keep falling through to Core::Ports::Classifier exactly as before.
       TRANSCRIPTION_PREFIX = "transcription_"
       TRANSCRIPTION_SUFFIX = ".txt"
       IMAGE_META_PREFIX = "image-"
       IMAGE_META_SUFFIX = ".meta.yaml"
+      DIALPAD_TRANSCRIPT_PREFIX = "dialpad_transcript_"
+      DIALPAD_TRANSCRIPT_SUFFIX = ".csv"
 
       KB_EXTENSION_FORMATS = {
         ".md" => "markdown",
@@ -46,13 +48,15 @@ module SFL
         classify_extension(File.extname(path).downcase, path)
       end
 
-      # The two registered-loader basename rules (features/registration.feature)
+      # Registered-loader basename rules (features/registration.feature)
       # take precedence over every extension rule — the basename is the more
       # specific signal, and the extension rules would otherwise re-capture
-      # "transcription_*.txt" and "image-*.meta.yaml" as plain .txt/.yaml.
+      # "transcription_*.txt", "image-*.meta.yaml", and
+      # "dialpad_transcript_*.csv" as plain .txt/.yaml/.csv.
       module_function def classify_basename(basename)
         return classify_transcription if transcription_basename?(basename)
         return classify_image_meta if image_meta_basename?(basename)
+        return classify_dialpad_transcript if dialpad_transcript_basename?(basename)
 
         nil
       end
@@ -76,12 +80,20 @@ module SFL
         basename.start_with?(IMAGE_META_PREFIX) && basename.end_with?(IMAGE_META_SUFFIX)
       end
 
+      module_function def dialpad_transcript_basename?(basename)
+        basename.start_with?(DIALPAD_TRANSCRIPT_PREFIX) && basename.end_with?(DIALPAD_TRANSCRIPT_SUFFIX)
+      end
+
       module_function def classify_transcription
         { format: "transcription", mode: "conversation", source_type: "transcription" }
       end
 
       module_function def classify_image_meta
         { format: "image_meta", mode: "knowledge_base", source_type: "vault_image_meta" }
+      end
+
+      module_function def classify_dialpad_transcript
+        { format: "dialpad_transcript", mode: "conversation", source_type: "dialpad_transcript" }
       end
 
       module_function def classify_native_chat
