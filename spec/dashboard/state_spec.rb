@@ -49,6 +49,20 @@ RSpec.describe SFL::Dashboard::State do
     expect(running.run_eta).to eq(180.0)
   end
 
+  it "holds pace, rate, and ETA steady while a long section is in flight" do
+    after_first = state.start(4).tick(Time.at(30)).advance
+    mid_second = after_first.tick(Time.at(180))
+
+    expect(mid_second.elapsed).to eq(180.0)
+    expect(mid_second.pace).to eq(30.0)
+    expect(mid_second.rate).to eq(2.0)
+    expect(mid_second.document_eta).to eq(90.0)
+
+    after_second = mid_second.advance
+    expect(after_second.pace).to eq(90.0)
+    expect(after_second.document_eta).to eq(180.0)
+  end
+
   it "has no ETA before a section finishes, and no negative elapsed time" do
     expect([state.pace, state.run_eta, state.document_eta]).to eq([nil, nil, nil])
     expect(state.tick(Time.at(-5)).elapsed).to eq(0.0)
