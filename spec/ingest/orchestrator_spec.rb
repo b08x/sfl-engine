@@ -107,6 +107,41 @@ RSpec.describe SFL::Ingest::Orchestrator do
       expect(summary[:dispatched]).to eq(1)
     end
 
+    it "dispatches a dialpad_transcript_*.csv file to a DialpadTranscriptSource without calling the classifier" do
+      write(
+        "dialpad_transcript_20261205_1542.csv",
+        "time,name,content\n2026-12-05 15:42:00 UTC,Alice,Hello from the call\n"
+      )
+      allow(classifier).to receive(:classify)
+
+      summary = orchestrator.run(tmpdir)
+
+      expect(conversation_engine).to have_received(:analyze).with(
+        instance_of(SFL::Core::Loaders::DialpadTranscriptSource),
+        label: "dialpad_transcript_20261205_1542", store: false
+      )
+      expect(classifier).not_to have_received(:classify)
+      expect(summary[:dispatched]).to eq(1)
+    end
+
+    it "isolates a malformed dialpad_transcript_bad.csv as a draft_failed review entry without failing the run" do
+      bad_path = write("dialpad_transcript_bad.csv", "wrong,headers\n1,2\n")
+      write(
+        "dialpad_transcript_20261205_1542.csv",
+        "time,name,content\n2026-12-05 15:42:00 UTC,Alice,Hello from the call\n"
+      )
+      allow(conversation_engine).to receive(:analyze) do |source, **|
+        source.each_unit { |_unit| nil }
+        analysis_result
+      end
+
+      summary = orchestrator.run(tmpdir)
+
+      expect(summary).to include(dispatched: 1, review_entries: 1, drafted: 0)
+      row = SFL::Store::StoreTestDb.db[:ingest_review_entries].where(path: bad_path).first
+      expect(review_repo.find(row[:id])).to include(status: "draft_failed", path: bad_path)
+    end
+
     it "still routes an ordinary notes.txt through the classifier, not the transcription loader" do
       path = write("notes.txt", "just a note\n")
       classifier_results[File.read(path)] = SFL::Core::Types::ClassificationResult.new(

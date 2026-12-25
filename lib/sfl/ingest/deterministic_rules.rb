@@ -23,6 +23,8 @@ module SFL
       TRANSCRIPTION_SUFFIX = ".txt"
       IMAGE_META_PREFIX = "image-"
       IMAGE_META_SUFFIX = ".meta.yaml"
+      DIALPAD_TRANSCRIPT_PREFIX = "dialpad_transcript_"
+      DIALPAD_TRANSCRIPT_SUFFIX = ".csv"
 
       KB_EXTENSION_FORMATS = {
         ".md" => "markdown",
@@ -53,6 +55,7 @@ module SFL
       module_function def classify_basename(basename)
         return classify_transcription if transcription_basename?(basename)
         return classify_image_meta if image_meta_basename?(basename)
+        return classify_dialpad_transcript if dialpad_transcript_basename?(basename)
 
         nil
       end
@@ -76,12 +79,20 @@ module SFL
         basename.start_with?(IMAGE_META_PREFIX) && basename.end_with?(IMAGE_META_SUFFIX)
       end
 
+      module_function def dialpad_transcript_basename?(basename)
+        basename.start_with?(DIALPAD_TRANSCRIPT_PREFIX) && basename.end_with?(DIALPAD_TRANSCRIPT_SUFFIX)
+      end
+
       module_function def classify_transcription
         { format: "transcription", mode: "conversation", source_type: "transcription" }
       end
 
       module_function def classify_image_meta
         { format: "image_meta", mode: "knowledge_base", source_type: "vault_image_meta" }
+      end
+
+      module_function def classify_dialpad_transcript
+        { format: "dialpad_transcript", mode: "conversation", source_type: "dialpad_transcript" }
       end
 
       module_function def classify_native_chat

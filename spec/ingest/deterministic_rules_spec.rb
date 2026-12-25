@@ -147,5 +147,23 @@ RSpec.describe SFL::Ingest::DeterministicRules do
         end
       end
     end
+
+    it "matches a dialpad_transcript_*.csv basename as conversation-shaped" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "dialpad_transcript_20261205_1542.csv", "time,name,content\n")
+
+        result = described_class.classify(path)
+
+        expect(result).to eq(format: "dialpad_transcript", mode: "conversation", source_type: "dialpad_transcript")
+      end
+    end
+
+    it "returns nil for an ordinary export.csv, so no broad .csv rule is added" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "export.csv", "time,name,content\n")
+
+        expect(described_class.classify(path)).to be_nil
+      end
+    end
   end
 end

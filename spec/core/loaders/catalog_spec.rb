@@ -23,11 +23,11 @@ RSpec.describe SFL::Core::Loaders::Catalog do
   end
 
   describe "register_into" do
-    it "registers all 12 leaf loader names" do
+    it "registers all 13 leaf loader names" do
       expect(registry.names).to contain_exactly(
         :markdown, :pdf, :canvas, :image, :subtitle,
         :chatgpt_export, :claude_export, :mistral_export, :json, :csv,
-        :transcription, :image_meta
+        :transcription, :image_meta, :dialpad_transcript
       )
     end
 
@@ -78,6 +78,11 @@ RSpec.describe SFL::Core::Loaders::Catalog do
     it "resolves :image_meta to an ImageMetaSource" do
       loader = registry.resolve!(:image_meta, ref: fake_ref)
       expect(loader).to be_a(SFL::Core::Loaders::ImageMetaSource)
+    end
+
+    it "resolves :dialpad_transcript to a DialpadTranscriptSource" do
+      loader = registry.resolve!(:dialpad_transcript, ref: fake_ref)
+      expect(loader).to be_a(SFL::Core::Loaders::DialpadTranscriptSource)
     end
 
     it "forwards the optional file_id kwarg to the registered factories" do
@@ -145,6 +150,7 @@ RSpec.describe SFL::Core::Loaders::Catalog do
         chatgpt_export: [SFL::Core::Loaders::ChatgptExportSource, {}],
         claude_export: [SFL::Core::Loaders::ClaudeExportSource, { memories_ref: nil }],
         mistral_export: [SFL::Core::Loaders::MistralExportSource, {}],
+        dialpad_transcript: [SFL::Core::Loaders::DialpadTranscriptSource, { file_id: "qa" }],
       }
     end
 
