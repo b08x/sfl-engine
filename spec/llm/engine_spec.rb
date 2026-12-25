@@ -720,6 +720,42 @@ RSpec.describe SFL::LLM::Engine do
         expect { engine_sized(echo_annotator, batch_size: 0) }.to raise_error(ArgumentError, /batch_size/)
       end
 
+      it "raises ArgumentError for a non-positive max_concurrency" do
+        expect do
+          described_class.new(clause_annotator: double, batch_clause_annotator: echo_annotator, max_concurrency: 0)
+        end.to raise_error(ArgumentError, /max_concurrency/)
+      end
+
+      it "runs multiple chunks concurrently within max_concurrency and preserves output order" do
+        mutex = Mutex.new
+        active = 0
+        peak = 0
+        annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+        allow(annotator).to receive(:call) do |contexts, **_kwargs|
+          mutex.synchronize { peak = [peak, active += 1].max }
+          sleep 0.03
+          mutex.synchronize { active -= 1 }
+          contexts.map { |c| valid_raw.merge(index: c[:index], topical_theme: c[:text]) }
+        end
+
+        engine = described_class.new(clause_annotator: double, batch_clause_annotator: annotator,
+          batch_size: 2, max_concurrency: 2, logger:)
+        results = engine.annotate_batch(pairs_of(8))
+
+        expect(peak).to be_between(1, 2)
+        expect(results.map { |r| r.textual.topical_theme }).to eq(Array.new(8) { |i| "t#{i}" })
+      end
+
+      it "re-raises programmer errors raised inside concurrent chunk workers" do
+        annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+        allow(annotator).to receive(:call).and_raise(TypeError, "bad arg in worker")
+
+        engine = described_class.new(clause_annotator: double, batch_clause_annotator: annotator,
+          batch_size: 2, max_concurrency: 2, logger:)
+
+        expect { engine.annotate_batch(pairs_of(4)) }.to raise_error(TypeError, "bad arg in worker")
+      end
+
       it "includes section_id, sentence_index, and parent_clause_id in build_context" do
         annotator = instance_double(SFL::LLM::Annotators::ClauseAnnotator, call: valid_raw)
         child_clause = SFL::Core::Types::SyntacticClause.new(

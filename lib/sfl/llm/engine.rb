@@ -53,6 +53,7 @@ module SFL
       # Largest number of clauses sent in one Pass 2 request when no semantic
       # chunker cap triggers first.
       DEFAULT_BATCH_SIZE = 40
+      DEFAULT_CHUNK_CONCURRENCY = 4
       MAX_BISECTION_DEPTH = 4
       CAUSE_CHAIN_LIMIT = 10
 
@@ -79,10 +80,13 @@ module SFL
         batch_size: DEFAULT_BATCH_SIZE,
         jitter: DEFAULT_JITTER,
         chunker: nil,
-        max_bisection_depth: MAX_BISECTION_DEPTH
+        max_bisection_depth: MAX_BISECTION_DEPTH,
+        max_concurrency: DEFAULT_CHUNK_CONCURRENCY
       )
         raise ArgumentError, "batch_size must be a positive Integer (got #{batch_size.inspect})" \
           unless batch_size.is_a?(Integer) && batch_size.positive?
+        raise ArgumentError, "max_concurrency must be a positive Integer (got #{max_concurrency.inspect})" \
+          unless max_concurrency.is_a?(Integer) && max_concurrency.positive?
 
         @clause_annotator = clause_annotator || (chat && Annotators::ClauseAnnotator.new(client: chat, instrumenter:))
         @batch_clause_annotator = batch_clause_annotator || (chat && Annotators::BatchClauseAnnotator.new(client: chat, instrumenter:))
@@ -99,6 +103,7 @@ module SFL
         @jitter = jitter
         @chunker = chunker || Chunker.new(max_clauses: [batch_size, Chunker::DEFAULT_MAX_CLAUSES].min)
         @max_bisection_depth = max_bisection_depth
+        @max_concurrency = max_concurrency
       end
       # rubocop:enable Metrics/ParameterLists
 
@@ -125,14 +130,57 @@ module SFL
       # @return [Array<SFL::Core::Types::AnnotationResult>] same order as pairs
       def annotate_batch(pairs, context: {})
         chunks = @chunker.call(pairs)
-        results_per_chunk = chunks.map { |chunk| annotate_chunk(chunk, context) }
+        results_per_chunk = map_chunks(chunks, context)
         @chunker.reassemble(chunks, results_per_chunk)
       end
 
       attr_reader :clause_annotator, :batch_clause_annotator, :breaker, :instrumenter, :logger, :sleeper, :provider, :model,
-        :batch_size, :jitter, :chunker, :max_bisection_depth
+        :batch_size, :jitter, :chunker, :max_bisection_depth, :max_concurrency
       private :clause_annotator, :batch_clause_annotator, :breaker, :instrumenter, :logger, :sleeper, :provider, :model,
-        :batch_size, :jitter, :chunker, :max_bisection_depth
+        :batch_size, :jitter, :chunker, :max_bisection_depth, :max_concurrency
+
+      # Runs chunks concurrently up to max_concurrency while preserving order
+      # and propagating the active OpenTelemetry context into each worker.
+      private def map_chunks(chunks, context)
+        return chunks.map { |chunk| annotate_chunk(chunk, context) } if max_concurrency <= 1 || chunks.size <= 1
+
+        results = Array.new(chunks.size)
+        queue = Queue.new
+        chunks.each_with_index { |chunk, idx| queue << [idx, chunk] }
+        parent_context = defined?(OpenTelemetry::Context) ? OpenTelemetry::Context.current : nil
+        failure = nil
+        mutex = Mutex.new
+
+        workers = Array.new([chunks.size, max_concurrency].min) do
+          # rubocop:disable-next ThreadSafety/NewThread -- bounded worker pool joined before return
+          Thread.new do
+            run_chunk_worker(queue, results, context, parent_context, mutex) { |err| failure ||= err }
+          end
+        end
+        workers.each(&:join)
+        raise failure if failure
+
+        results
+      end
+
+      private def run_chunk_worker(queue, results, context, parent_context, mutex)
+        loop do
+          idx, chunk = queue.pop(true)
+          value = with_otel_context(parent_context) { annotate_chunk(chunk, context) }
+          mutex.synchronize { results[idx] = value }
+        rescue ThreadError
+          break
+        rescue => e
+          mutex.synchronize { yield e }
+          break
+        end
+      end
+
+      private def with_otel_context(parent_context, &)
+        return yield unless parent_context && defined?(OpenTelemetry::Context)
+
+        OpenTelemetry::Context.with_current(parent_context, &)
+      end
 
       # One bounded semantic chunk: its own batch_id, log pair, bisection budget,
       # and failure scope. Valid returned indices are preserved; only missing
