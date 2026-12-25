@@ -28,6 +28,14 @@ RSpec.describe SFL::CLI::PgRunProgressSink do
     expect(run_log.rows["run-1"]).to include(done: 2, failed: 1, current_item: "Alice")
   end
 
+  it "accumulates monotonic clauses and defaulted counts via #note" do
+    sink.start(2)
+    sink.note(clauses: 4, defaulted: 1)
+    sink.note(clauses: 3, defaulted: 2)
+
+    expect(run_log.rows["run-1"]).to include(clauses: 7, defaulted: 3)
+  end
+
   it "finishes the run with the given status" do
     sink.start(1)
     sink.finish(status: "interrupted")

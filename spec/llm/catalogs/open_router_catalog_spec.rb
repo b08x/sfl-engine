@@ -15,9 +15,29 @@ RSpec.describe SFL::LLM::Catalogs::OpenRouterCatalog do
       ["upstage/solar-pro4", ["chat"]],
       ["google/gemini-2.5-flash", %w[chat vision]],
     ])
-    expect(entries.first).to have_attributes(provider: "openrouter", name: "Upstage: Solar Pro 4", context_window: 65_536,
-      pricing: { "prompt" => "0.00000015", "completion" => "0.0000006" })
+    expect(entries.first).to have_attributes(
+      provider: "openrouter",
+      name: "Upstage: Solar Pro 4",
+      context_window: 65_536,
+      pricing: { "prompt" => "0.00000015", "completion" => "0.0000006" },
+      supported_parameters: []
+    )
     expect(requests).to eq([[described_class::URL, {}]])
+  end
+
+  it "extracts supported_parameters when present" do
+    reply = {
+      data: [
+        {
+          id: "m",
+          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+          supported_parameters: %w[response_format structured_outputs temperature],
+        },
+      ],
+    }.to_json
+    entry = described_class.new(http: -> (*) { reply }).fetch.first
+
+    expect(entry.supported_parameters).to eq(%w[response_format structured_outputs temperature])
   end
 
   it "sends the API key as a bearer token when given" do

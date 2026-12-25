@@ -2,7 +2,6 @@
 
 require "dotenv"
 require "securerandom"
-require "dspy"
 
 module SFL
   # Composition root: the ONLY place in this codebase that reads ENV (at call
@@ -10,7 +9,7 @@ module SFL
   # arguments.
   #
   # Key differences from legacy:
-  # - Per-task LLM config instead of global DSPY_PROVIDER/model
+  # - Per-task LLM config instead of global provider/model env vars
   # - No auto-migration: #connect_db only connects + installs extensions
   # - Pass 1 runs as a subprocess sidecar, avoiding require-time Python hazards
   #
@@ -30,7 +29,7 @@ module SFL
       loader_drafting
     ].freeze
 
-    # Default provider for Pass 2 tasks, carried over from legacy's DSPY_PROVIDER.
+    # Default provider for Pass 2 tasks.
     DEFAULT_PROVIDER = :openrouter
 
     # context_synthesis defaults to pass_two_annotation's provider/model when not
@@ -97,7 +96,7 @@ module SFL
 
       llm_config, lm_factory, embedder, classifier = build_llm_collaborators(env, model_resolver) if require_llm
 
-      configure_tracing(env, tty:, input:) if require_tracing
+      instrumenter = configure_tracing(env, tty:, input:) if require_tracing
 
       spacy_model = resolve_spacy_model(env)
       pass1_command = resolve_pass1_command(spacy_model)
@@ -108,7 +107,7 @@ module SFL
       embedding_model = resolve_embedding_model(env)
 
       Result.new(db:, llm_config:, lm_factory:, embedder:, classifier:, pass1_command:, pass1_env:, spacy_model:,
-        api_debug_errors:, api_cors_origins:, narrative_variant:, model_resolver:, embedding_model:)
+        api_debug_errors:, api_cors_origins:, narrative_variant:, model_resolver:, embedding_model:, instrumenter:)
     end
 
     # Connects only when require_db; checks the schema after connecting only
@@ -350,7 +349,7 @@ module SFL
 
       lm_factory = LLM::LMFactory.new(config: llm_config, env:)
       embedder = build_embedder(llm_config, env)
-      classifier = LLM::Classifier.new(lm: lm_factory.for(:ingest_classification))
+      classifier = LLM::Classifier.new(client: lm_factory.structured_client_for(:ingest_classification))
 
       [llm_config, lm_factory, embedder, classifier]
     end
@@ -426,7 +425,7 @@ module SFL
     module_function def resolve_narrative_variant(env)
       raw = presence(env["SFL_NARRATIVE_VARIANT"]) || "v1"
       variant = raw.strip.downcase.to_sym
-      return variant if LLM::Narrators::NarrativeGenerator::SIGNATURES.key?(variant)
+      return variant if LLM::Narrators::NarrativeVariants::VARIANTS.key?(variant)
 
       raise Error, "SFL_NARRATIVE_VARIANT must be one of v0, v1, v2 (got #{raw.inspect})"
     end

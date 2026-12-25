@@ -15,7 +15,7 @@ RSpec.describe SFL::Analysis::DynamicFormatExpander do
   let(:logger) { SFL::Core::Ports::Null::Logger.new }
 
   def turn(name:, mes:, is_user: false, send_date: nil)
-    described_class::DynamicConversationSignature::Turn.new(name:, mes:, is_user:, send_date:)
+    { name:, mes:, is_user:, send_date: }
   end
 
   describe ".normalize_parsed" do

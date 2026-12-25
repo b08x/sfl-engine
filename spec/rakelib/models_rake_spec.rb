@@ -11,7 +11,7 @@ RSpec.describe "rake models:refresh" do # rubocop:disable RSpec/DescribeClass --
 
   def entry(provider, model_id)
     SFL::Core::Ports::ModelCatalog::Entry.new(provider:, model_id:, name: model_id, context_window: nil,
-      capabilities: ["chat"], pricing: {})
+      capabilities: ["chat"], pricing: {}, supported_parameters: [])
   end
 
   def catalog(name, *entries, error: nil)

@@ -5,11 +5,6 @@ GEM
     amatch (0.7.0)
       mize
       tins (~> 1)
-    anthropic (1.80.0)
-      base64 (~> 0.1)
-      connection_pool (>= 2, < 4)
-      opentelemetry-api (>= 1.2.4, < 2)
-      standardwebhooks (~> 1.0)
     ast (2.4.3)
     async (2.46.0)
       console (~> 1.29)
@@ -58,7 +53,6 @@ GEM
     commander (5.0.0)
       highline (~> 3.0.0)
     concurrent-ruby (1.3.8)
-    connection_pool (3.0.2)
     console (1.38.0)
       fiber-annotation
       fiber-local (~> 1.1)
@@ -101,16 +95,11 @@ GEM
       excon (>= 0.64.0)
       multi_json
     dotenv (3.2.0)
-    dry-configurable (1.4.0)
-      dry-core (~> 1.0)
-      zeitwerk (~> 2.6)
     dry-core (1.2.0)
       concurrent-ruby (~> 1.0)
       logger
       zeitwerk (~> 2.6)
     dry-inflector (1.3.1)
-    dry-logger (1.2.2)
-      logger
     dry-logic (1.6.0)
       bigdecimal
       concurrent-ruby (~> 1.0)
@@ -132,32 +121,6 @@ GEM
       dry-inflector (~> 1.0)
       dry-logic (~> 1.4)
       zeitwerk (~> 2.6)
-    dspy (1.0.2)
-      async (~> 2.29)
-      concurrent-ruby (~> 1.3)
-      dry-configurable (~> 1.0)
-      dry-logger (~> 1.0)
-      dspy-schema (~> 1.0.0)
-      sorbet-baml (~> 0.5, >= 0.5.1)
-      sorbet-runtime (~> 0.5)
-      sorbet-schema (~> 0.3)
-      sorbet-toon (~> 0.1)
-    dspy-anthropic (1.0.6)
-      anthropic (>= 1.28.0, < 2.0)
-      dspy (>= 1.0.2, < 2.0)
-    dspy-o11y (1.0.3)
-      concurrent-ruby (~> 1.3)
-      dspy (>= 0.30)
-      opentelemetry-sdk (~> 1.8)
-    dspy-o11y-langfuse (1.1.0)
-      dspy-o11y (>= 0.30)
-      opentelemetry-exporter-otlp (~> 0.30)
-      opentelemetry-sdk (~> 1.8)
-    dspy-openai (1.0.3)
-      dspy (>= 0.30.1, < 2.0)
-      openai (>= 0.57.0, < 1.0)
-    dspy-schema (1.0.2)
-      sorbet-runtime (>= 0.5.0)
     erb (6.0.7)
     excon (1.7.3)
       logger
@@ -199,6 +162,7 @@ GEM
       rake (~> 13.3)
     googleapis-common-protos-types (1.23.0)
       google-protobuf (~> 4.26)
+    hana (1.3.7)
     highline (3.0.1)
     ice_nine (0.11.2)
     image_processing (2.2.0)
@@ -225,6 +189,11 @@ GEM
     journald-native (1.0.12)
     json (2.21.2)
     json_canvas (0.1.0)
+    json_schemer (2.5.0)
+      bigdecimal
+      hana (~> 1.3)
+      regexp_parser (~> 2.0)
+      simpleidn (~> 0.2)
     jsonl (0.1.5)
     kramdown (2.5.2)
       rexml (>= 3.4.4)
@@ -278,9 +247,6 @@ GEM
     onnxruntime (0.11.8-x86_64-linux)
       ffi
     open3 (0.2.1)
-    openai (0.103.0)
-      connection_pool (>= 2.2.3)
-      logger
     openssl (4.0.2)
     opentelemetry-api (1.11.1)
       logger
@@ -479,6 +445,7 @@ GEM
     sequel (5.109.0)
       bigdecimal
     simplecov (1.3.2)
+    simpleidn (0.3.0)
     solargraph (0.61.0)
       ast (~> 2.4.3)
       backport (~> 1.2)
@@ -504,20 +471,7 @@ GEM
       yard (~> 0.9, >= 0.9.24)
       yard-activesupport-concern (~> 0.0)
       yard-solargraph (~> 0.1)
-    sorbet-baml (0.5.1)
-      sorbet-runtime (~> 0.5)
-    sorbet-result (1.4.0)
-      sorbet-runtime (~> 0.5)
     sorbet-runtime (0.6.13558)
-    sorbet-schema (0.11.0)
-      sorbet-result (~> 1.1)
-      sorbet-runtime (~> 0.5)
-      sorbet-struct-comparable (~> 1.3)
-      zeitwerk (~> 2.6)
-    sorbet-struct-comparable (1.3.0)
-      sorbet-runtime (>= 0.5)
-    sorbet-toon (0.1.0)
-      sorbet-runtime (~> 0.5)
     sord (7.1.0)
       commander (~> 5.0)
       parlour (~> 9.1)
@@ -526,7 +480,6 @@ GEM
       sorbet-runtime
       yard
     stackprof (0.2.28)
-    standardwebhooks (1.1.0)
     string-format (0.2.0)
     stringio (3.2.0)
     strings-ansi (0.2.0)
@@ -607,10 +560,6 @@ PLATFORMS
   dry-unknown
   dry-unknown
   dry-unknown
-  dspy-unknown
-  dspy-unknown
-  dspy-unknown
-  dspy-unknown
   journald-unknown
   mutant-unknown
   opentelemetry-unknown
@@ -695,11 +644,6 @@ DEPENDENCIES
   dry-monads (~> 1.6)
   dry-struct (~> 1.6)
   dry-types (~> 1.7)
-  dspy
-  dspy-anthropic
-  dspy-o11y
-  dspy-o11y-langfuse
-  dspy-openai
   falcon
   image_processing
   informers
@@ -707,6 +651,7 @@ DEPENDENCIES
   journald-logger
   json (~> 2.21)
   json_canvas
+  json_schemer
   jsonl
   kreuzberg
   lingua
@@ -744,7 +689,6 @@ DEPENDENCIES
   sequel
   simplecov
   solargraph
-  sorbet-runtime
   stackprof
   terrapin
   tf-idf-similarity
@@ -761,7 +705,6 @@ DEPENDENCIES
 CHECKSUMS
   algorithms (1.1.0) sha256=a9f55e4670400e85e755ab9cd4026be431c3249c3d1858fd2f64ad87897d3fdf
   amatch (0.7.0) sha256=d503a09a3b73f96b3ecb14347dcb149830555771a23a9b24e1c4d9f39de03e2b
-  anthropic (1.80.0) sha256=d02c7d532726c195b83de4d7355aaa0462b127f74f74d0b9540b3113356d0ea1
   ast (2.4.3) sha256=954615157c1d6a382bc27d690d973195e79db7f55e9765ac7c481c60bdb4d383
   async (2.46.0) sha256=34f984733dbf63a997376346451ec995e858cacc3105e86ccfeaf8877b4f490b
   async-container (0.38.0) sha256=71479d8551870d684e602f463d7b8368909c835a64e38b555e1821512ffffc88
@@ -785,7 +728,6 @@ CHECKSUMS
   coderay (1.1.3) sha256=dc530018a4684512f8f38143cd2a096c9f02a1fc2459edcfe534787a7fc77d4b
   commander (5.0.0) sha256=22ca42866ce5ed1a7f3e9a9c831a23d03b75b3743c7ad0302c3cbcd9eb5f257d
   concurrent-ruby (1.3.8) sha256=b2f1be836e968ccc78ccfce277ea79c72a88633f22306782c16ff23fb415d1e1
-  connection_pool (3.0.2) sha256=33fff5ba71a12d2aa26cb72b1db8bba2a1a01823559fb01d29eb74c286e62e0a
   console (1.38.0) sha256=35b82f59130e95e9be6b832d9e539c8b3988fc192e4a8e9a86ab4922f44ad5de
   csv (3.3.6) sha256=aba61e7e507a66f03d45cb1f3c4b6359861c3504038b422962875dce099e4456
   cucumber (12.0.0) sha256=89b958bd6737658a0ba245e55475d93cfa573b517759525d51e75bfdf6123796
@@ -802,20 +744,12 @@ CHECKSUMS
   diff-lcs (1.6.2) sha256=9ae0d2cba7d4df3075fe8cd8602a8604993efc0dfa934cff568969efb1909962
   docker-api (2.4.0) sha256=824be734f4cc8718189be9c8e795b6414acbbf7e8b082a06f959a27dd8dd63e6
   dotenv (3.2.0) sha256=e375b83121ea7ca4ce20f214740076129ab8514cd81378161f11c03853fe619d
-  dry-configurable (1.4.0) sha256=e35d1b5f3c081753ef361f564919db79000f32cfa6f20ee3a3ba5921b41b73ce
   dry-core (1.2.0) sha256=0cc5a7da88df397f153947eeeae42e876e999c1e30900f3c536fb173854e96a1
   dry-inflector (1.3.1) sha256=7fb0c2bb04f67638f25c52e7ba39ab435d922a3a5c3cd196120f63accb682dcc
-  dry-logger (1.2.2) sha256=eaf91bbc131135b2148d779fb22b8aff4a1b1ad616c721dab6d113beaa5e41c7
   dry-logic (1.6.0) sha256=da6fedbc0f90fc41f9b0cc7e6f05f5d529d1efaef6c8dcc8e0733f685745cea2
   dry-monads (1.11.0) sha256=ffc188512bf90c8ace135a1171a6791e561d5e3a1de6195ce5f9bc190c81e31b
   dry-struct (1.8.1) sha256=033868594c45241540172bf1ebbc8bb76b72b4f0717072325deba38ac13e80f1
   dry-types (1.9.1) sha256=baebeecdb9f8395d6c9d227b62011279440943e3ef2468fe8ccc1ba11467f178
-  dspy (1.0.2) sha256=67a13a3fb5516359da4bda490e948fc0d323b9f05f888544b5e6f1fd640eeaa7
-  dspy-anthropic (1.0.6) sha256=a9ba008ca6583cb18feb74c4f13bdcda4b70b8419ccc9f59bea9f2f556a0f032
-  dspy-o11y (1.0.3) sha256=58bf447f1e9b7043c211ceef69f058488a3719c63acfbe15e4b1c9f5b4889cb4
-  dspy-o11y-langfuse (1.1.0) sha256=e644c146d49c2f4f9c23575c99e3c8d43698179af2d63c12b7a3850d6060642b
-  dspy-openai (1.0.3) sha256=441a76edb6e9d0d15ef196f1c778a16c362a44351dc1814b14569bb810d8ad45
-  dspy-schema (1.0.2) sha256=d06918855b828c61868435534255468354c13f0eaf56d77b2b2696bd6dab2b0e
   erb (6.0.7) sha256=c5ca6dc25b0ef974a44dc8f59fe847577122483b1968a38dec305c60bf91ee92
   excon (1.7.3) sha256=ea13fabcab2b5f5bb64e2952a0ac018bf9882832fe7a58206630be18ba888fa9
   falcon (0.57.0) sha256=c9b060bc23a3b90a80376078aae037d8f48e0b2f12f5f30f360d4b29d7baf0f7
@@ -832,6 +766,7 @@ CHECKSUMS
   google-protobuf (4.36.2) sha256=2f8daff50ae14aad36ab0ccdcf284065fa71d726c444efe114e6db82ffe62494
   google-protobuf (4.36.2-x86_64-linux-gnu) sha256=d25a820873e423f1d209ae8c672a4a28b019e2429debd0901d26670a0b4e14db
   googleapis-common-protos-types (1.23.0) sha256=992e740a523794d9fc5f29a504465d8fc737aaa16c930fe7228e3346860faf0a
+  hana (1.3.7) sha256=5425db42d651fea08859811c29d20446f16af196308162894db208cac5ce9b0d
   highline (3.0.1) sha256=ca18b218fd581b1fae832f89bfeaf2b34d3a93429c44fd4411042ffce286f009
   ice_nine (0.11.2) sha256=5d506a7d2723d5592dc121b9928e4931742730131f22a1a37649df1c1e2e63db
   image_processing (2.2.0) sha256=e0cb9892a4395ac2b7bb2fac5c6f5bc63361f2f18ed08773e21fce5b111c6974
@@ -848,6 +783,7 @@ CHECKSUMS
   journald-native (1.0.12) sha256=f38cd397623e4efad4afe83e48ec0e5cc13634329d5e056ea440bd72a1e6726f
   json (2.21.2) sha256=1f1d3b7cf2b3ba1a69beca0bb6db13d5438b80bff3cd54cdaaa620b9b07c1c6a
   json_canvas (0.1.0) sha256=443aea00cbab785d1dea452a0f6396cfc49fa988c967b37f2e3b2326d96bcf05
+  json_schemer (2.5.0) sha256=2f01fb4cce721a4e08dd068fc2030cffd0702a7f333f1ea2be6e8991f00ae396
   jsonl (0.1.5) sha256=f52d30f2db6cea161d579adf630349f43f3938c4d3339c621fb4d34b2ce37f35
   kramdown (2.5.2) sha256=1ba542204c66b6f9111ff00dcc26075b95b220b07f2905d8261740c82f7f02fa
   kramdown-parser-gfm (1.1.0) sha256=fb39745516427d2988543bf01fc4cf0ab1149476382393e0e9c48592f6581729
@@ -878,7 +814,6 @@ CHECKSUMS
   onnxruntime (0.11.8) sha256=08ab54d37d396162eb0c1a20a41f18381d9b6fa182aa29d931b6e59626c22f56
   onnxruntime (0.11.8-x86_64-linux) sha256=b75d5df9159babfa09c13b02bd0b46e775829f77fe2e6e68ca47cce4a0832363
   open3 (0.2.1) sha256=8e2d7d2113526351201438c1aa35c8139f0141c9e8913baa007c898973bf3952
-  openai (0.103.0) sha256=65df1c9d0a9b4d6aa534c712c8f8a16086d418da0d2067b7d146ce73ac80f3e0
   openssl (4.0.2) sha256=1037ad2868ae58df9ad917891c0c0f9815a1172f6846d4bcdd508e4c2ee747c2
   opentelemetry-api (1.11.1) sha256=d07f9987ea6240b3fd5ed5dd7450f93c58e403e0553e804069c23ae18ba61ff7
   opentelemetry-common (0.25.2) sha256=c035d44987789356fe8feeeb870708b44fe7564ffc032dec7200c39da92a911d
@@ -956,16 +891,11 @@ CHECKSUMS
   securerandom (0.4.1) sha256=cc5193d414a4341b6e225f0cb4446aceca8e50d5e1888743fac16987638ea0b1
   sequel (5.109.0) sha256=e0d1d474442d620c8497d7f4851c0cc3a277920519051b8014b2877aa55efffe
   simplecov (1.3.2) sha256=2a22ec1759f1b8db60881a2e038758956fc69ef93ed669be0bde0678de6d0e85
+  simpleidn (0.3.0) sha256=12ca730bed2f3db04d11e9bfd1bca3e11fb37f55b21eb2e9793fb5814bf54d03
   solargraph (0.61.0) sha256=7fcc98d75bf5483b09ea07c86ba695486b9859c557574f7a6d26ec3009c9f138
-  sorbet-baml (0.5.1) sha256=065091d055e28f80efeb0701f78fadb6edc476f3b940b0d0d1ab46fbb451b023
-  sorbet-result (1.4.0) sha256=194eededbcb78cf04ee2db8bd3b19e76f305dc043062ed90c56b4b9eac268ccd
   sorbet-runtime (0.6.13558) sha256=c11bcc160a56a422ff65325f2b1ea898d0f1697914edaa1459b0fc771e839386
-  sorbet-schema (0.11.0) sha256=9d29065b7750bb14167c167f5d841c02432b4e200d21bf30621a1188475cbfa5
-  sorbet-struct-comparable (1.3.0) sha256=337aff31c4eda80554485f9a30201067bf54fcd76bd992494a0d8c32fb04036b
-  sorbet-toon (0.1.0) sha256=727fe35487932a101b37943f95fe7323a8314df3203b7634a66ae521c64f8e00
   sord (7.1.0) sha256=e02fd59294da520e50cea80a07fb9bc93db709c552d055871379ae8d8e87601f
   stackprof (0.2.28) sha256=4ec2ace02f386012b40ca20ef80c030ad711831f59511da12e83b34efb0f9a04
-  standardwebhooks (1.1.0) sha256=356ba711c14def4fb27310e4163b26bd5cccf325212c3440cabadd825e4be11f
   string-format (0.2.0) sha256=bc981c14116b061f12134549f32fa2d61a17b5a35dd6fd36596c21722a789af6
   stringio (3.2.0) sha256=c37cb2e58b4ffbd33fe5cd948c05934af997b36e0b6ca6fdf43afa234cf222e1
   strings-ansi (0.2.0) sha256=90262d760ea4a94cc2ae8d58205277a343409c288cbe7c29416b1826bd511c88

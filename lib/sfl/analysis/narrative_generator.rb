@@ -6,7 +6,7 @@ module SFL
     # The Digest is the single input contract, built from an in-memory
     # Core::Types::AnalysisResult (Digest.from_result).
     #
-    # This class does not depend on DSPy. Legacy's default SFLNarrator and its
+    # Legacy's default SFLNarrator and its
     # multi-model Achilles/Tortoise/Genie variant are not ported here.
     # `narrator:` is a required keyword argument. The narrator, a RubyLLM chat
     # call, lives in lib/sfl/llm/narrators/narrative_generator.rb and is
@@ -25,7 +25,7 @@ module SFL
       # @param narrator [#call] (digest_text) -> Hash of SECTION_KEYS.
       #   No default — every caller must inject one (DI-everywhere house
       #   convention; see this file's class comment for why legacy's
-      #   DSPy-backed default isn't ported).
+      #   required — no implicit default is configured).
       def initialize(narrator:)
         @narrator = narrator
       end

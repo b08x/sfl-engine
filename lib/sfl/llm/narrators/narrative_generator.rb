@@ -8,10 +8,9 @@ module SFL
       # Calls the LLM to write the six-section interpretive narrative —
       # the `narrator:` duck Analysis::NarrativeGenerator requires.
       #
-      # The request goes through RubyLLM, not DSPy. The provider, model and
+      # The request goes through RubyLLM. The provider, model and
       # API key are plain values the CLI passes in (LMFactory#credentials_for
-      # on the :narrative_generation TaskConfig); no DSPy object is built or
-      # read. The sections
+      # on the :narrative_generation TaskConfig). The sections
       # are parsed from headed text by SectionParser, so no JSON is requested
       # or prefilled.
       class NarrativeGenerator
@@ -29,11 +28,6 @@ module SFL
         # logs a warning instead of aborting the run.
         class ConfigurationError < Analysis::NarrativeError; end
 
-        SIGNATURES = {
-          v0: Signatures::NarrativeSignatureV0,
-          v1: Signatures::NarrativeSignatureV1,
-          v2: Signatures::NarrativeSignatureV2,
-        }.freeze
         DEFAULT_VARIANT = :v1
 
         # TaskConfig#params keys RubyLLM 2.1.1's Chat has no provider-neutral
@@ -61,7 +55,9 @@ module SFL
         def initialize(provider:, model:, api_key:, api_base: nil, variant: DEFAULT_VARIANT, params: {},
           logger: Core::Ports::Null::Logger.new
         )
-          @signature = SIGNATURES.fetch(variant) { raise ArgumentError, "unknown narrative variant #{variant.inspect}" }
+          @variant_description = NarrativeVariants::VARIANTS.fetch(variant) do
+            raise ArgumentError, "unknown narrative variant #{variant.inspect}"
+          end
           @variant = variant
           @provider = provider
           @model = model
@@ -148,7 +144,7 @@ module SFL
 
         private def instructions
           outline = SectionParser::SECTIONS.map { |_key, (heading, intent)| "- ## #{heading}: #{intent}" }.join("\n")
-          "#{@signature.description}\n\n" \
+          "#{@variant_description}\n\n" \
             "Write exactly these six sections, in this order. Begin each one with its heading line " \
             "(for example \"## Overview\"), and write nothing before the first heading:\n#{outline}"
         end

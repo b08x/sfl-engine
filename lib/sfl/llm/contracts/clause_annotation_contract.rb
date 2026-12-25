@@ -1,0 +1,67 @@
+# frozen_string_literal: true
+
+require "schematist"
+
+module SFL
+  module LLM
+    module Contracts
+      # Strict Draft 2020-12 JSON Schema contract for single-clause Pass 2
+      # annotation. Canonical enums are sourced dynamically from
+      # SFL::Core::ClassificationRegistry so schema and normalizer cannot drift.
+      class ClauseAnnotationContract < Schematist::Schema
+        description "Analyze the provided linguistic clause and annotate its SFL properties."
+        additional_properties false
+
+        # Supporting evidence item for a clause annotation.
+        class Premise < Schematist::Schema
+          description "Specific token, POS, dependency, or rule evidence supporting an annotation."
+          additional_properties false
+
+          string :type, description: "Evidence type (e.g. POS, DEP, LEX, RULE)"
+          string :source, description: "Source token or span supporting the claim"
+          string :value, description: "Observed value or pattern"
+          optional :weight, description: "Optional evidence weight (0.0-1.0)" do
+            number minimum: 0.0, maximum: 1.0
+          end
+        end
+
+        string :mood,
+          enum: Core::ClassificationRegistry.canonical_values(:mood),
+          description: "Mood classification (#{Core::ClassificationRegistry.signature_description(:mood)})"
+        number :modality_weight,
+          minimum: 0.0, maximum: 1.0,
+          description: "Certainty 0.0-1.0 (0=weak/hedged, 1=strong/certain)"
+        number :tenor,
+          minimum: 0.0, maximum: 1.0,
+          description: "Formality 0.0-1.0 (0=informal, 1=formal)"
+        string :speaker_attitude,
+          description: "Speaker attitude, e.g. neutral, positive, negative, skeptical, assertive"
+        string :topical_theme,
+          description: "Main starting point (Subject, fronted element, or Predicator)"
+        optional :textual_theme,
+          description: "Conjunctions/connectives at start (e.g. however, therefore, and)" do
+          string
+        end
+        optional :interpersonal_theme,
+          description: "Modal adjuncts/discourse markers at start (e.g. surely, perhaps, well)" do
+          string
+        end
+        optional :rheme, description: "Everything after the Theme" do
+          string
+        end
+        optional :theme_type,
+          description: "Theme type (#{Core::ClassificationRegistry.signature_description(:theme_type)})" do
+          string enum: Core::ClassificationRegistry.canonical_values(:theme_type)
+        end
+        string :reasoning, description: "Step-by-step reasoning for the classification"
+        array :premises, of: Premise,
+          description: "Specific tokens/POS/deps/etc. that support this annotation"
+        string :inference_rule,
+          description: "Named SFL rule mapping premises to the conclusion, e.g. 'tenor_high_formal_register'"
+        number :confidence,
+          minimum: 0.0, maximum: 1.0,
+          description: "Confidence in this annotation, 0.0-1.0"
+      end
+    end
+  end
+end

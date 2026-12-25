@@ -11,7 +11,7 @@ module SFL
     # and textual metafunctions via an LLM. Implements Ports::Annotator so
     # the pipeline never depends on ruby_llm directly.
     #
-    # Replaces the legacy DSPy-based PassTwoEngine (track decision 7):
+    # Replaces the legacy PassTwoEngine (track decision 7):
     # no provider-fallback chain, no CognitiveGas/rolling-synthesis
     # machinery (that belonged to the quarantined GEB sprint jobs, which
     # track decision 12 explicitly drops) — one provider per Engine
@@ -50,12 +50,11 @@ module SFL
       DEFAULT_JITTER = -> (delay) { rand * delay * 0.25 }
       EVIDENCE_HEADER_PREFIXES = %w[x-ratelimit retry-after].freeze
 
-      # Largest number of clauses sent in one Pass 2 request. 215 clauses with
-      # POS/dependency strings measured ~39k input tokens (~180 per clause) and
-      # exceeded a 32k context window; 40 keeps a request near 7-8k tokens.
+      # Largest number of clauses sent in one Pass 2 request when no semantic
+      # chunker cap triggers first.
       DEFAULT_BATCH_SIZE = 40
-      # Cap on the provider error text appended to a logged batch error.
-      PROVIDER_ERROR_MAX_CHARS = 300
+      DEFAULT_CHUNK_CONCURRENCY = 4
+      MAX_BISECTION_DEPTH = 4
       CAUSE_CHAIN_LIMIT = 10
 
       # Bugs in this codebase (a typo'd method, a wrong-arity call, a bad
@@ -79,13 +78,18 @@ module SFL
         provider: nil,
         model: nil,
         batch_size: DEFAULT_BATCH_SIZE,
-        jitter: DEFAULT_JITTER
+        jitter: DEFAULT_JITTER,
+        chunker: nil,
+        max_bisection_depth: MAX_BISECTION_DEPTH,
+        max_concurrency: DEFAULT_CHUNK_CONCURRENCY
       )
         raise ArgumentError, "batch_size must be a positive Integer (got #{batch_size.inspect})" \
           unless batch_size.is_a?(Integer) && batch_size.positive?
+        raise ArgumentError, "max_concurrency must be a positive Integer (got #{max_concurrency.inspect})" \
+          unless max_concurrency.is_a?(Integer) && max_concurrency.positive?
 
-        @clause_annotator = clause_annotator || (chat && Annotators::ClauseAnnotator.new(lm: chat, instrumenter:))
-        @batch_clause_annotator = batch_clause_annotator || (chat && Annotators::BatchClauseAnnotator.new(lm: chat, instrumenter:))
+        @clause_annotator = clause_annotator || (chat && Annotators::ClauseAnnotator.new(client: chat, instrumenter:))
+        @batch_clause_annotator = batch_clause_annotator || (chat && Annotators::BatchClauseAnnotator.new(client: chat, instrumenter:))
         raise ArgumentError, "must provide chat: or explicit clause_annotator:/batch_clause_annotator:" \
           unless @clause_annotator && @batch_clause_annotator
 
@@ -97,6 +101,9 @@ module SFL
         @model = model
         @batch_size = batch_size
         @jitter = jitter
+        @chunker = chunker || Chunker.new(max_clauses: [batch_size, Chunker::DEFAULT_MAX_CLAUSES].min)
+        @max_bisection_depth = max_bisection_depth
+        @max_concurrency = max_concurrency
       end
       # rubocop:enable Metrics/ParameterLists
 
@@ -122,23 +129,69 @@ module SFL
       # @param context [Hash] optional :semantic_coherence_score, applied to every pair
       # @return [Array<SFL::Core::Types::AnnotationResult>] same order as pairs
       def annotate_batch(pairs, context: {})
-        pairs.each_slice(batch_size).flat_map { |slice| annotate_slice(slice, context) }
+        chunks = @chunker.call(pairs)
+        results_per_chunk = map_chunks(chunks, context)
+        @chunker.reassemble(chunks, results_per_chunk)
       end
 
       attr_reader :clause_annotator, :batch_clause_annotator, :breaker, :instrumenter, :logger, :sleeper, :provider, :model,
-        :batch_size, :jitter
+        :batch_size, :jitter, :chunker, :max_bisection_depth, :max_concurrency
       private :clause_annotator, :batch_clause_annotator, :breaker, :instrumenter, :logger, :sleeper, :provider, :model,
-        :batch_size, :jitter
+        :batch_size, :jitter, :chunker, :max_bisection_depth, :max_concurrency
 
-      # One bounded request: its own batch_id, log pair, and failure scope, so
-      # a failing slice defaults only its own clauses. Indices passed to the
-      # annotator are per-slice, which is what raw_by_index is keyed by here.
-      private def annotate_slice(pairs, context)
+      # Runs chunks concurrently up to max_concurrency while preserving order
+      # and propagating the active OpenTelemetry context into each worker.
+      private def map_chunks(chunks, context)
+        return chunks.map { |chunk| annotate_chunk(chunk, context) } if max_concurrency <= 1 || chunks.size <= 1
+
+        results = Array.new(chunks.size)
+        queue = Queue.new
+        chunks.each_with_index { |chunk, idx| queue << [idx, chunk] }
+        parent_context = defined?(OpenTelemetry::Context) ? OpenTelemetry::Context.current : nil
+        failure = nil
+        mutex = Mutex.new
+
+        workers = Array.new([chunks.size, max_concurrency].min) do
+          # rubocop:disable-next ThreadSafety/NewThread -- bounded worker pool joined before return
+          Thread.new do
+            run_chunk_worker(queue, results, context, parent_context, mutex) { |err| failure ||= err }
+          end
+        end
+        workers.each(&:join)
+        raise failure if failure
+
+        results
+      end
+
+      private def run_chunk_worker(queue, results, context, parent_context, mutex)
+        loop do
+          idx, chunk = queue.pop(true)
+          value = with_otel_context(parent_context) { annotate_chunk(chunk, context) }
+          mutex.synchronize { results[idx] = value }
+        rescue ThreadError
+          break
+        rescue => e
+          mutex.synchronize { yield e }
+          break
+        end
+      end
+
+      private def with_otel_context(parent_context, &)
+        return yield unless parent_context && defined?(OpenTelemetry::Context)
+
+        OpenTelemetry::Context.with_current(parent_context, &)
+      end
+
+      # One bounded semantic chunk: its own batch_id, log pair, bisection budget,
+      # and failure scope. Valid returned indices are preserved; only missing
+      # indices are bisected (up to max_bisection_depth and 2*size-1 requests).
+      private def annotate_chunk(chunk, context)
+        pairs = chunk.pairs
         batch_id = SecureRandom.uuid
         started_at = now
         logger.info("pass_two batch started", batch_id:, size: pairs.size)
-        raw_by_index, batch_error = instrumenter.instrument("pass_two.batch", clause_count: pairs.size, batch_id:) do
-          fetch_batch(pairs, context)
+        raw_by_index, batch_error, stats = instrumenter.instrument("pass_two.batch", clause_count: pairs.size, batch_id:) do
+          resolve_chunk_with_bisection(pairs, chunk.context_pairs, context)
         end
 
         missing = []
@@ -152,9 +205,59 @@ module SFL
           end
         end
 
-        logger.info("pass_two batch finished", batch_id:, size: pairs.size, latency_ms: ((now - started_at) * 1000).round(2))
+        logger.info(
+          "pass_two batch finished",
+          batch_id:,
+          size: pairs.size,
+          latency_ms: ((now - started_at) * 1000).round(2),
+          bisected_chunks: stats[:bisected_chunks],
+          bisection_requests: stats[:bisection_requests],
+          missing_after_bisection: missing.size
+        )
         log_batch_coverage(pairs, missing, batch_error, batch_id)
         results
+      end
+
+      private def resolve_chunk_with_bisection(pairs, context_pairs, context)
+        state = { remaining: (2 * pairs.size) - 1, bisected_chunks: 0, bisection_requests: 0, raw_by_index: {} }
+        batch_error = bisect_indices(pairs, (0...(pairs.size)).to_a, context_pairs, context, 0, state)
+        [state[:raw_by_index], batch_error, state.slice(:bisected_chunks, :bisection_requests)]
+      end
+
+      private def bisect_indices(all_pairs, indices, context_pairs, context, depth, state)
+        return nil if indices.empty? || state[:remaining] <= 0
+
+        state[:remaining] -= 1
+        state[:bisection_requests] += 1 if depth.positive?
+        sub_pairs = indices.map { |i| all_pairs[i] }
+        raw, batch_error = fetch_batch(sub_pairs, context, context_pairs:)
+        missing = []
+        indices.each_with_index do |orig_idx, local_idx|
+          entry = raw[local_idx]
+          entry ? (state[:raw_by_index][orig_idx] = entry) : (missing << orig_idx)
+        end
+
+        return batch_error unless should_bisect?(missing, batch_error, depth, state)
+
+        state[:bisected_chunks] = 1
+        mid = missing.size / 2
+        left_err = bisect_indices(all_pairs, missing[0...mid], context_pairs, context, depth + 1, state)
+        right_err = bisect_indices(all_pairs, missing[mid..], context_pairs, context, depth + 1, state)
+        batch_error || left_err || right_err
+      end
+
+      private def should_bisect?(missing, batch_error, depth, state)
+        return false if missing.size <= 1 || depth >= max_bisection_depth || state[:remaining] <= 0
+        return true if batch_error.nil?
+
+        bisectable_error?(batch_error)
+      end
+
+      private def bisectable_error?(error)
+        return true if error.is_a?(LLM::ContractViolation) || error.is_a?(JSON::ParserError)
+        return true if error.respond_to?(:finish_reason) && error.finish_reason.to_s == "length"
+
+        error.message.to_s.include?("finish_reason=length") || error.message.to_s.include?("finish_reason: \"length\"")
       end
 
       private def fetch_single(clause, ideational, context)
@@ -216,14 +319,14 @@ module SFL
       private def retryable?(error)
         return false if PROGRAMMER_ERRORS.any? { |klass| error.is_a?(klass) }
         return false if error.is_a?(Dry::Struct::Error)
-        return false if error.is_a?(LLM::MalformedResponse)
+        return false if error.is_a?(LLM::ContractViolation)
         return true if RETRYABLE_ERRORS.any? { |klass| error.is_a?(klass) }
 
         status = http_status_from(error)
         status ? RETRYABLE_HTTP_STATUSES.include?(status) : false
       end
 
-      # DSPy/ruby_llm adapter errors carry the provider status inside their
+      # Provider adapter errors carry the HTTP status inside their
       # message ("OpenAI adapter error: {status: 400, ...}") rather than as a
       # typed attribute, so the status is read off #status when the error
       # exposes one and parsed out of the message otherwise. An error with no
@@ -241,14 +344,21 @@ module SFL
       # -- context-building (index/instrument/breaker) plus
       # index-keying the response is one pipeline step; splitting it further would scatter
       # a single request/response round trip across method boundaries.
-      private def fetch_batch(pairs, context)
+      private def fetch_batch(pairs, context, context_pairs: [])
         contexts = pairs.each_with_index.map do |(clause, ideational), index|
           build_context(clause, ideational, context).merge(index:)
         end
+        context_clauses = context_pairs.map { |clause, ideational| build_context(clause, ideational, context) }
 
         raw = with_retries("pass_two.annotate_batch") do
           instrumenter.instrument("pass_two.annotate_batch", clause_count: pairs.size) do
-            breaker.call("pass_two.annotate_batch") { batch_clause_annotator.call(contexts) }
+            breaker.call("pass_two.annotate_batch") do
+              if context_clauses.empty?
+                batch_clause_annotator.call(contexts)
+              else
+                batch_clause_annotator.call(contexts, context_clauses:)
+              end
+            end
           end
         end
         [raw.to_h { |entry| [entry[:index], entry] }, nil]
@@ -289,6 +399,9 @@ module SFL
       # goes (root_verb_for is the one that had real branching logic to pull out).
       private def build_context(clause, ideational, extra)
         {
+          section_id: clause.section_id,
+          sentence_index: clause.sentence_index,
+          parent_clause_id: clause.parent_clause_id,
           text: clause.text,
           root_verb: root_verb_for(clause),
           process_type: ideational.process_type,
@@ -525,7 +638,7 @@ module SFL
         return unless error.is_a?(Hash)
 
         text = raw_inner_message(error[:metadata] || error["metadata"]) || error[:message] || error["message"]
-        text.to_s.strip[0, PROVIDER_ERROR_MAX_CHARS] if text.is_a?(String) && !text.strip.empty?
+        text.to_s.strip if text.is_a?(String) && !text.strip.empty?
       end
 
       # OpenRouter nests the upstream provider's JSON as a string in metadata.raw.

@@ -1,11 +1,9 @@
 # frozen_string_literal: true
 
-require "dspy"
-
 module SFL
   module LLM
-    # Builds a DSPy::LM for a given task name, resolving its
-    # {provider, model, params} from an injected Config (track decision 8).
+    # Builds a StructuredClient (or returns plain provider credentials) for a
+    # given task, resolving {provider, model, params} from an injected Config.
     class LMFactory
       # @param env [#[]] provider API keys, passed by Boot
       def initialize(config:, env:)
@@ -14,36 +12,36 @@ module SFL
       end
 
       # @param task [Symbol] e.g. :pass_two_annotation
-      # @return [DSPy::LM]
-      def for(task)
-        task_config = config.for(task)
-
-        provider_name = task_config.provider&.to_s || "ollama"
-        api_key = key_for(provider_name)
-
-        # dspy requires "<provider>/<model>"
-        identifier = "#{provider_name}/#{task_config.model}"
-
-        kwargs = {}
-        kwargs[:api_key] = api_key if api_key
-
-        # temperature is not passed here: the adapter hardcodes its own value
-        # and OpenRouterAdapter rejects the keyword. RequestPinning rewrites each
-        # request instead. Installed even with no knobs, because the OpenRouter
-        # provider pin must reach every request, and an Anthropic task with no
-        # temperature needs its adapter default removed.
-        RequestPinning.install!(DSPy::LM.new(identifier, **kwargs),
-          params: task_config.params, openrouter: provider_name == "openrouter",
-          provider: provider_name, model: task_config.model)
+      # @param supported_parameters [Array<String>, nil] provider-reported model capabilities
+      # @param logger [Core::Ports::Logger]
+      # @return [StructuredClient]
+      def for(task, supported_parameters: nil, logger: Core::Ports::Null::Logger.new)
+        structured_client_for(task, supported_parameters:, logger:)
       end
 
-      # The task's provider, model and API key as plain values, for callers
-      # that talk to the provider without DSPy. Builds no DSPy object.
+      # @param task [Symbol] e.g. :pass_two_annotation
+      # @param supported_parameters [Array<String>, nil] provider-reported model capabilities
+      # @param logger [Core::Ports::Logger]
+      # @return [StructuredClient]
+      def structured_client_for(task, supported_parameters: nil, logger: Core::Ports::Null::Logger.new)
+        task_config = config.for(task)
+        creds = credentials_for(task)
+        StructuredClient.new(
+          provider: creds[:provider],
+          model: creds[:model],
+          api_key: creds[:api_key],
+          api_base: creds[:api_base],
+          params: task_config.params,
+          supported_parameters:,
+          logger:
+        )
+      end
+
+      # The task's provider, model and API key as plain values.
       #
       # @param task [Symbol] e.g. :narrative_generation
-      # @return [Hash] provider: String, model: String, api_key: String or nil
-      #   (nil when the environment holds no key for the provider), api_base:
-      #   String or nil (nil for every provider but ollama)
+      # @return [Hash] provider: String, model: String, api_key: String or nil,
+      #   api_base: String or nil (nil for every provider but ollama)
       def credentials_for(task)
         task_config = config.for(task)
         provider_name = task_config.provider&.to_s || "ollama"

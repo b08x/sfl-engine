@@ -4,7 +4,7 @@ require "spec_helper"
 require "tmpdir"
 require "fileutils"
 
-# A predictor response shaped like DSPy::Predict's typed output struct:
+# A stub response carrying the LoaderDraftContract fields:
 # the drafter only calls #to_h on it and works in symbol-keyed Hashes.
 LoaderDraftResponse = Struct.new(:class_name, :ruby_source, :field_mapping_explanation, :confidence,
   keyword_init: true)
@@ -13,9 +13,8 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
   let(:tmpdir) { Dir.mktmpdir }
   let(:drafts_dir) { File.join(tmpdir, "docs/ingest-review/candidates") }
   let(:docs_dir) { File.join(tmpdir, "docs/ingest-review") }
-  let(:lm) { instance_double(DSPy::LM) }
-  let(:predictor) { instance_double(DSPy::Predict) }
-  let(:drafter) { described_class.new(lm:, drafts_dir:, docs_dir:, predictor:) }
+  let(:client) { instance_double(SFL::LLM::StructuredClient) }
+  let(:drafter) { described_class.new(client:, drafts_dir:, docs_dir:) }
 
   # Draft fixtures as plain methods: they are test data, not memoized state,
   # and keeping them out of the let pool stays under the memoized-helper
@@ -98,13 +97,17 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     RUBY
   end
 
-  before { allow(predictor).to receive(:call).and_return(response_for) }
+  before { allow(client).to receive(:call).and_return(response_for) }
 
   after { FileUtils.remove_entry(tmpdir) }
 
   def response_for(class_name: "GenericJsonlChatSource", ruby_source: valid_source)
-    LoaderDraftResponse.new(class_name:, ruby_source:,
-      field_mapping_explanation: "speaker from `from`, text from `body`", confidence: 0.42)
+    {
+      class_name:,
+      ruby_source:,
+      field_mapping_explanation: "speaker from `from`, text from `body`",
+      confidence: 0.42,
+    }
   end
 
   def quarantine_rb_files
@@ -113,16 +116,12 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
 
   describe "#initialize" do
     it "defaults the quarantine and docs dirs and never points a kwarg into lib/" do
-      # DSPy::Predict#configure probes the lm for its schema format; a
-      # verified instance_double with that one method stubbed keeps the
-      # example offline while exercising the real predictor constructor.
-      schema_lm = instance_double(DSPy::LM, schema_format: :json_schema)
-      default = described_class.new(lm: schema_lm, predictor: nil)
+      default = described_class.new(client:)
 
       expect(default.__send__(:drafts_dir)).to eq("docs/ingest-review/candidates")
       expect(default.__send__(:docs_dir)).to eq("docs/ingest-review")
       params = described_class.instance_method(:initialize).parameters
-      expect(params).to include(%i[keyreq lm], %i[key drafts_dir], %i[key docs_dir], %i[key predictor])
+      expect(params).to include(%i[keyreq client], %i[key drafts_dir], %i[key docs_dir], %i[key instrumenter])
       expect(params.map(&:last)).not_to include(:loaders_dir)
     end
 
@@ -130,18 +129,8 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
       expect(File.read("lib/sfl/ingest/loader_drafter.rb")).not_to include("lib/sfl/core/loaders")
     end
 
-    it "keeps the injected lm and predictor seams" do
-      expect(drafter.__send__(:lm)).to equal(lm)
-      expect(drafter.__send__(:predictor)).to equal(predictor)
-    end
-
-    it "builds a real DSPy predictor configured with the lm when none is injected" do
-      schema_lm = instance_double(DSPy::LM, schema_format: :json_schema)
-      default = described_class.new(lm: schema_lm, predictor: nil)
-      predictor = default.__send__(:predictor)
-
-      expect(predictor).to be_a(DSPy::Predict)
-      expect(predictor.lm).to equal(schema_lm)
+    it "keeps the injected client seam" do
+      expect(drafter.__send__(:client)).to equal(client)
     end
   end
 
@@ -149,7 +138,11 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     it "writes a valid draft into the quarantine and returns the loader/doc path pair" do
       result = drafter.draft("file sample", "chats/messages.jsonl")
 
-      expect(predictor).to have_received(:call).with(file_sample: "file sample", filename: "chats/messages.jsonl")
+      expect(client).to have_received(:call).with(
+        contract: SFL::LLM::Contracts::LoaderDraftContract,
+        instructions: described_class::INSTRUCTIONS,
+        prompt: JSON.generate(file_sample: "file sample", filename: "chats/messages.jsonl")
+      )
       expect(result.keys).to contain_exactly(:loader_path, :doc_path)
       expect(result[:loader_path]).to eq(File.join(drafts_dir, "generic_jsonl_chat_source.rb"))
       expect(result[:doc_path]).to eq(File.join(docs_dir, "generic_jsonl_chat_source.md"))
@@ -174,7 +167,7 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     end
 
     it "accepts the compact declaration style at gate G3" do
-      allow(predictor).to receive(:call).and_return(response_for(class_name: "TranscriptionLoader",
+      allow(client).to receive(:call).and_return(response_for(class_name: "TranscriptionLoader",
         ruby_source: compact_source))
 
       result = drafter.draft("file sample", "transcripts/tr.jsonl")
@@ -184,7 +177,7 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     end
 
     it "rejects a malformed class name at gate G1 and writes nothing, as before" do
-      allow(predictor).to receive(:call).and_return(response_for(class_name: "transcriptionLoader"))
+      allow(client).to receive(:call).and_return(response_for(class_name: "transcriptionLoader"))
 
       expect { drafter.draft("file sample", "a.txt") }
         .to raise_error(SFL::Ingest::LoaderDrafter::Error) do |error|
@@ -195,8 +188,8 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
       expect(Dir[File.join(tmpdir, "**", "*")]).to be_empty
     end
 
-    it "rejects an unparseable fenced source at gate G2 with exactly one predictor call" do
-      allow(predictor).to receive(:call).once
+    it "rejects an unparseable fenced source at gate G2 with exactly one client call" do
+      allow(client).to receive(:call).once
         .and_return(response_for(class_name: "FencedChatSource", ruby_source: fenced_source))
 
       expect { drafter.draft("file sample", "a.md") }
@@ -218,7 +211,7 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     end
 
     it "rejects a misdeclared constant at gate G3 and writes only the evidence doc" do
-      allow(predictor).to receive(:call)
+      allow(client).to receive(:call)
         .and_return(response_for(class_name: "TranscriptionLoader", ruby_source: misdeclared_source))
 
       expect { drafter.draft("file sample", "t.txt") }
@@ -240,7 +233,7 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
 
     it "never lets an invalid draft overwrite a valid draft's files" do
       drafter.draft("file sample", "chats/messages.jsonl")
-      allow(predictor).to receive(:call)
+      allow(client).to receive(:call)
         .and_return(response_for(class_name: "GenericJsonlChatSource", ruby_source: fenced_source))
 
       expect { drafter.draft("file sample", "chats/messages.jsonl") }
@@ -261,7 +254,7 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
 
     it "raises DuplicateDraftError on a differing re-draft and writes nothing" do
       first = drafter.draft("file sample", "chats/messages.jsonl")
-      allow(predictor).to receive(:call)
+      allow(client).to receive(:call)
         .and_return(response_for(class_name: "GenericJsonlChatSource", ruby_source: other_valid_source))
 
       expect { drafter.draft("file sample", "chats/messages.jsonl") }
@@ -270,8 +263,8 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
       expect(Dir[File.join(drafts_dir, "*")]).to contain_exactly(first[:loader_path])
     end
 
-    it "wraps a predictor failure in Error and writes no files" do
-      allow(predictor).to receive(:call).and_raise(Timeout::Error, "llm timeout")
+    it "wraps a client failure in Error and writes no files" do
+      allow(client).to receive(:call).and_raise(Timeout::Error, "llm timeout")
 
       expect { drafter.draft("file sample", "chats/messages.jsonl") }
         .to raise_error(SFL::Ingest::LoaderDrafter::Error,
@@ -279,28 +272,25 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
       expect(Dir[File.join(tmpdir, "**", "*")]).to be_empty
     end
 
-    it "reports the predictor exception's message, not its to_s form" do
+    it "reports the client exception's message, not its to_s form" do
       loud = Class.new(StandardError) do
         def message = "the reported reason"
       end
-      allow(predictor).to receive(:call).and_raise(loud.new("the to_s form"))
+      allow(client).to receive(:call).and_raise(loud.new("the to_s form"))
 
       expect { drafter.draft("file sample", "chats/messages.jsonl") }
         .to raise_error(SFL::Ingest::LoaderDrafter::Error,
           "loader draft failed for chats/messages.jsonl: the reported reason")
     end
 
-    it "symbolizes a string-keyed predictor response before the gates" do
-      string_keyed = Object.new
-      def string_keyed.to_h
-        {
-          "class_name" => "GenericJsonlChatSource",
-          "ruby_source" => "class SFL::Core::Loaders::GenericJsonlChatSource\n  def each_unit; end\nend\n",
-          "field_mapping_explanation" => "speaker from `from`, text from `body`",
-          "confidence" => 0.42,
-        }
-      end
-      allow(predictor).to receive(:call).and_return(string_keyed)
+    it "symbolizes a string-keyed client response before the gates" do
+      string_keyed = {
+        "class_name" => "GenericJsonlChatSource",
+        "ruby_source" => "class SFL::Core::Loaders::GenericJsonlChatSource\n  def each_unit; end\nend\n",
+        "field_mapping_explanation" => "speaker from `from`, text from `body`",
+        "confidence" => 0.42,
+      }
+      allow(client).to receive(:call).and_return(string_keyed)
 
       result = drafter.draft("file sample", "chats/messages.jsonl")
 
@@ -309,7 +299,7 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     end
 
     it "underscores digit-to-uppercase boundaries when naming the quarantined file" do
-      allow(predictor).to receive(:call)
+      allow(client).to receive(:call)
         .and_return(response_for(class_name: "Markdown2Html",
           ruby_source: "class SFL::Core::Loaders::Markdown2Html\n  def each_unit; end\nend\n"))
 
@@ -318,8 +308,8 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     end
 
     it "creates the docs dir itself when it does not sit inside the drafts dir" do
-      separate = described_class.new(lm:, drafts_dir: File.join(tmpdir, "quarantine"),
-        docs_dir: File.join(tmpdir, "review"), predictor:)
+      separate = described_class.new(client:, drafts_dir: File.join(tmpdir, "quarantine"),
+        docs_dir: File.join(tmpdir, "review"))
 
       result = separate.draft("file sample", "chats/messages.jsonl")
 
@@ -377,7 +367,7 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
       ]
     end
 
-    before { allow(predictor).to receive(:call).and_return(*corpus_responses) }
+    before { allow(client).to receive(:call).and_return(*corpus_responses) }
 
     def run_corpus
       [
@@ -422,12 +412,12 @@ RSpec.describe SFL::Ingest::LoaderDrafter do
     it "grows the quarantine only for new class names" do
       run_corpus
 
-      allow(predictor).to receive(:call).and_return(corpus_responses.first)
+      allow(client).to receive(:call).and_return(corpus_responses.first)
       expect(drafter.draft("digest sample", "chats/digest.jsonl")[:loader_path])
         .to eq(File.join(drafts_dir, "chat_digest_source.rb"))
       expect(Dir[File.join(drafts_dir, "*")]).to contain_exactly(File.join(drafts_dir, "chat_digest_source.rb"))
 
-      allow(predictor).to receive(:call)
+      allow(client).to receive(:call)
         .and_return(response_for(class_name: "TranscriptionLoader", ruby_source: compact_source))
       expect(drafter.draft("compact sample", "transcripts/tr.jsonl")[:loader_path])
         .to eq(File.join(drafts_dir, "transcription_loader.rb"))

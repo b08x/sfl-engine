@@ -26,7 +26,11 @@ module SFL
 
       def list
         models.order(:provider, :model_id).all.map do |row|
-          row.except(:id).merge(capabilities: row[:capabilities].to_a, pricing: row[:pricing].to_h)
+          row.except(:id).merge(
+            capabilities: row[:capabilities].to_a,
+            pricing: row[:pricing].to_h,
+            supported_parameters: row[:supported_parameters].to_a
+          )
         end
       end
 
@@ -48,6 +52,7 @@ module SFL
           context_window: entry.context_window,
           capabilities: Sequel.pg_jsonb(entry.capabilities),
           pricing: Sequel.pg_jsonb(entry.pricing),
+          supported_parameters: Sequel.pg_jsonb(entry.supported_parameters),
           available: true,
           fetched_at: now,
         }

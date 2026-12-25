@@ -17,7 +17,7 @@ module SFL
       :run_id, :kind, :collection, :models, :started_at, :now,
       :documents_total, :documents_started, :documents_done, :doc_total, :doc_done,
       :sections_total, :sections_done, :clauses, :defaulted, :failures, :backoffs,
-      :current_item, :log, :stopping, :outcome
+      :current_item, :log, :stopping, :outcome, :last_advance_at
     ) do
       # @param models [Array<String>] "task provider/model" per task
       # @param documents [Integer, nil] documents the run expects
@@ -27,7 +27,7 @@ module SFL
           run_id:, kind:, collection:, models:, started_at: now, now:,
           documents_total: documents, documents_started: 0, documents_done: 0, doc_total: 0, doc_done: 0,
           sections_total: 0, sections_done: 0, clauses: 0, defaulted: 0, failures: 0, backoffs: 0,
-          current_item: nil, log: [], stopping: false, outcome: nil
+          current_item: nil, log: [], stopping: false, outcome: nil, last_advance_at: nil
         )
       end
 
@@ -45,7 +45,7 @@ module SFL
         done = doc_done + by
         finished_doc = doc_done < doc_total && done >= doc_total
         with(sections_done: sections_done + by, failures: failures + failed, doc_done: done,
-          documents_done: documents_done + (finished_doc ? 1 : 0))
+          documents_done: documents_done + (finished_doc ? 1 : 0), last_advance_at: now)
       end
 
       def item(name) = with(current_item: name&.to_s)
@@ -66,11 +66,19 @@ module SFL
       # @return [Float] seconds since the run started
       def elapsed = [now - started_at, 0.0].max.to_f
 
+      # Elapsed time through the last completed section, so pace and ETA hold
+      # steady while a long section is in flight instead of climbing each second.
+      def measured_elapsed
+        return elapsed if last_advance_at.nil? || last_advance_at <= started_at
+
+        [last_advance_at - started_at, 0.0].max.to_f
+      end
+
       # @return [Float, nil] seconds per finished section
-      def pace = sections_done.positive? ? elapsed / sections_done : nil
+      def pace = sections_done.positive? ? measured_elapsed / sections_done : nil
 
       # @return [Float] finished sections per minute
-      def rate = elapsed.positive? ? sections_done * 60 / elapsed : 0.0
+      def rate = measured_elapsed.positive? ? sections_done * 60 / measured_elapsed : 0.0
 
       # Sections the whole run is expected to have: the known total, scaled
       # up to the expected document count when only some documents started.

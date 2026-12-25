@@ -30,7 +30,6 @@ gem "json", "~> 2.21"
 gem "dry-monads", "~> 1.6"
 gem "dry-struct", "~> 1.6"
 gem "dry-types", "~> 1.7"
-gem "sorbet-runtime"
 
 # Configuration management
 gem "dotenv", "~> 3.2" # .env loading — read only by SFL::Boot (track decision 4), never at require time
@@ -39,16 +38,9 @@ gem "dotenv", "~> 3.2" # .env loading — read only by SFL::Boot (track decision
 gem "amatch", "~> 0.4" # Jaro-Winkler fuzzy matching for ClassificationRegistry
 
 # =============================================================================
-# LLM ANNOTATION & DSPY PASS 2
+# LLM TOOLING
 # =============================================================================
-# Pass 2 LLM annotation (track decision 7: reverted from ruby_llm to DSPy)
-
-# DSPy core and provider integrations
-gem "dspy"
-gem "dspy-anthropic"
-gem "dspy-o11y"
-gem "dspy-o11y-langfuse"
-gem "dspy-openai"
+# Structured LLM calls run through RubyLLM (~> 2.1), Schematist, and json_schemer.
 
 # Alternative/Extended LLM tooling
 gem "ruby_llm-docker"
@@ -56,9 +48,8 @@ gem "ruby_llm-template"
 # =============================================================================
 # OBSERVABILITY & TRACING
 # =============================================================================
-# Langfuse tracing runs through dspy-o11y-langfuse (see lib/sfl/llm/tracing.rb:
-# DSPy::Observability.configure!(adapter: :langfuse)). That gem exports through the
-# OpenTelemetry SDK and OTLP exporter below; lib/ does not call OpenTelemetry directly.
+# Langfuse tracing exports directly through the OpenTelemetry SDK and OTLP
+# exporter below (see lib/sfl/llm/tracing.rb).
 
 gem "opentelemetry-exporter-otlp"
 gem "opentelemetry-sdk"
@@ -110,6 +101,7 @@ gem "bm25f"
 gem "tf-idf-similarity"
 
 # Schema validation
+gem "json_schemer"
 gem "schematist"
 
 # =============================================================================

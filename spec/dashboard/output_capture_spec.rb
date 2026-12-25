@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "logger"
 
 RSpec.describe SFL::Dashboard::OutputCapture do
   subject(:io) { described_class.new(board) }

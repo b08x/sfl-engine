@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "dspy"
 require "tmpdir"
 
 # There was no coverage for run_conversation at all, which is how a run that
@@ -191,8 +190,8 @@ RSpec.describe SFL::CLI do
       allow(SFL::Boot).to receive(:logger).and_return(run_logger)
     end
 
-    # lm_factory is an instance_double with no #for stub, so a DSPy LM build fails the example.
-    it "builds the narrator from the task's credentials without building a DSPy LM" do
+    # lm_factory is an instance_double with no #for stub, so any unexpected client build fails the example.
+    it "builds the narrator from the task's credentials without building a client" do
       narrator = -> (_digest_text) { raise IOError, "stop after construction" }
       allow(SFL::LLM::Narrators::NarrativeGenerator).to receive(:new).and_return(narrator)
 

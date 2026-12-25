@@ -29,7 +29,7 @@ RSpec.describe SFL::Boot::LangfuseReachability do
   end
 
   describe ".normalize_host!" do
-    it "copies LANGFUSE_BASE_URL into LANGFUSE_HOST, which is the only name dspy-o11y-langfuse reads" do
+    it "copies LANGFUSE_BASE_URL into LANGFUSE_HOST when LANGFUSE_HOST is unset" do
       env = { "LANGFUSE_BASE_URL" => "http://tinybot:3000" }
 
       described_class.normalize_host!(env)

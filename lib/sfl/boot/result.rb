@@ -47,8 +47,10 @@ module SFL
     #   require_llm: false.
     # - `embedding_model`: EMBEDDING_MODEL, else Store::PgEmbeddingStore::DEFAULT_MODEL;
     #   the model PgEmbeddingStore files vectors under.
+    # - `instrumenter`: the SFL::LLM::OtelInstrumenter returned by
+    #   LLM::Tracing.configure, or nil when tracing is disabled or skipped.
     Result = Struct.new(:db, :llm_config, :lm_factory, :embedder, :classifier, :pass1_command, :pass1_env,
       :spacy_model, :api_debug_errors, :api_cors_origins, :narrative_variant, :model_resolver, :embedding_model,
-      keyword_init: true)
+      :instrumenter, keyword_init: true)
   end
 end

@@ -9,7 +9,7 @@ module SFL
     # out-of-range numbers are dropped (don't trust LLM references).
     #
     # Ports the legacy Compiler::ContextSynthesizer (track decision 7 drops
-    # its DSPy synthesizer for a ruby_llm-schema one, LLM::Synthesizers::
+    # its legacy synthesizer for a RubyLLM + Schematist one, LLM::Synthesizers::
     # ContextSynthesizer, mirroring Annotators::ClauseAnnotator's role for
     # Pass 2). No clause_repo/N+1 enrichment step here — PgHybridRetriever
     # already inlines mood/tenor/process_type/modality_weight/

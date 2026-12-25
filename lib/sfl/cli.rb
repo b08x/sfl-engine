@@ -4,7 +4,6 @@ require "optparse"
 require "json"
 require "fileutils"
 require "timeout"
-require "dspy"
 
 module SFL
   # sfl-analyze command line interface. Owns argv parsing, terminal
@@ -232,11 +231,6 @@ module SFL
     # through Store::Error (e.g. an embedding model/column-width mismatch —
     # see PgEmbeddingStore's own comment), or a provider-side LLM/HTTP
     # failure that escaped Pass 2's own degradation ladder (only Retrieval::
-    # ContextSynthesizer's synthesis call is NOT internally degraded —
-    # see that class's own comment: "a failed synthesis call propagates
-    # — there is no useful default answer").
-    # mapping a distinct failure category to a message/exit-code pair; ported verbatim from
-    # legacy's own CLI.run.
     # A run_* method that returns an Integer owns its own exit code — the path
     # run_conversation uses to report "artifacts written, but Pass 2 degraded"
     # (exit 1 with output on disk). Anything else still means 0.
@@ -256,26 +250,28 @@ module SFL
       warn "[ERROR] LLM provider error: #{e.message}"
       1
     end
-    # -- one flat file-dispatch/compile/report loop, ported verbatim from legacy's own
-    # run_conversation; every step is already its own private method call (build_conversation_engine,
-    # finish_report, write_narrative, print_interrupt_status) — the loop wiring itself is what's left.
-    module_function def run_conversation(input, options)
+    module_function def with_interrupt_trap
       stop_flag = StopFlag.new
       install_interrupt_trap(stop_flag)
-
-      boot_result = Boot.call(require_llm: !options[:pass1_only], require_tracing: !options[:disable_tracing],
-        require_schema: options[:store] == true)
-
-      files = gather_conversation_files(input, options, boot_result)
-      raise UsageError, "No valid files found in #{input}" if files.empty?
-
-      options = with_dashboard(boot_result, options, stop_flag, kind: "annotate", documents: files.size)
-      sink = build_run_sink(boot_result, options, kind: "annotate")
-      engine = build_conversation_engine(boot_result, options, stop_flag, sink:)
-
-      show(options) { with_run(sink, stop_flag) { convert_files(files, options, engine, boot_result, stop_flag) } }
+      yield stop_flag
     ensure
       Signal.trap("INT", "DEFAULT")
+    end
+
+    module_function def run_conversation(input, options)
+      with_interrupt_trap do |stop_flag|
+        boot_result = Boot.call(require_llm: !options[:pass1_only], require_tracing: !options[:disable_tracing],
+          require_schema: options[:store] == true)
+
+        files = gather_conversation_files(input, options, boot_result)
+        raise UsageError, "No valid files found in #{input}" if files.empty?
+
+        options = with_dashboard(boot_result, options, stop_flag, kind: "annotate", documents: files.size)
+        sink = build_run_sink(boot_result, options, kind: "annotate")
+        engine = build_conversation_engine(boot_result, options, stop_flag, sink:)
+
+        show(options) { with_run(sink, stop_flag) { convert_files(files, options, engine, boot_result, stop_flag) } }
+      end
     end
 
     module_function def convert_files(files, options, engine, boot_result, stop_flag)
@@ -369,8 +365,8 @@ module SFL
           warn "[WARN] #{p}: dynamic expansion requires an LLM (omit --pass1-only)"
           next []
         end
-        lm = boot_result.lm_factory.for(:context_synthesis)
-        Analysis::DynamicFormatExpander.expand(p, dest_dir: File.join(options[:output_dir], "_expanded"), lm:,
+        client = boot_result.lm_factory.structured_client_for(:context_synthesis)
+        Analysis::DynamicFormatExpander.expand(p, dest_dir: File.join(options[:output_dir], "_expanded"), client:,
           logger: Boot.logger)
       rescue => e
         warn "[ERROR] #{p}: dynamic expansion failed: #{e.message}"
@@ -382,105 +378,88 @@ module SFL
     end
     # rubocop:enable Metrics/AbcSize
 
-    # sequence, ported verbatim from legacy's own run_documentation; every step is already its
-    # own private method call.
     module_function def run_documentation(input, options)
-      stop_flag = StopFlag.new
-      install_interrupt_trap(stop_flag)
+      with_interrupt_trap do |stop_flag|
+        boot_result = Boot.call(require_llm: !options[:pass1_only], require_tracing: !options[:disable_tracing],
+          require_schema: options[:store] == true)
+        options = with_dashboard(boot_result, options, stop_flag, kind: "annotate", documents: 1)
+        sink = build_run_sink(boot_result, options, kind: "annotate")
+        engine = build_conversation_engine(boot_result, options, stop_flag, sink:)
 
-      boot_result = Boot.call(require_llm: !options[:pass1_only], require_tracing: !options[:disable_tracing],
-        require_schema: options[:store] == true)
-      options = with_dashboard(boot_result, options, stop_flag, kind: "annotate", documents: 1)
-      sink = build_run_sink(boot_result, options, kind: "annotate")
-      engine = build_conversation_engine(boot_result, options, stop_flag, sink:)
-
-      source = Analysis::DocumentationSource.new(single_ref: Core::Refs::FileRefBuilder.call(input))
-      result = show(options) do
-        with_run(sink, stop_flag) do
-          engine.analyze(source, label: File.basename(input.to_s, ".*"), store: options[:store],
-            resume: options[:resume], topics: options[:topics], pass_one_only: options[:pass1_only])
+        source = Analysis::DocumentationSource.new(single_ref: Core::Refs::FileRefBuilder.call(input))
+        result = show(options) do
+          with_run(sink, stop_flag) do
+            engine.analyze(source, label: File.basename(input.to_s, ".*"), store: options[:store],
+              resume: options[:resume], topics: options[:topics], pass_one_only: options[:pass1_only])
+          end
         end
+        finish_report(result, options[:output_dir])
+        write_narrative(result, options[:output_dir], boot_result, options) if options[:narrative]
+        print_interrupt_status(result, input, :documentation) if result.metadata[:interrupted]
       end
-      finish_report(result, options[:output_dir])
-      write_narrative(result, options[:output_dir], boot_result, options) if options[:narrative]
-      print_interrupt_status(result, input, :documentation) if result.metadata[:interrupted]
-    ensure
-      Signal.trap("INT", "DEFAULT")
     end
-    # sequence, ported verbatim from legacy's own run_knowledge_base; every step is already its
-    # own private method call (build_kb_source) or a single formatter/writer call.
+
     module_function def run_knowledge_base(input, options)
-      stop_flag = StopFlag.new
-      install_interrupt_trap(stop_flag)
+      with_interrupt_trap do |stop_flag|
+        # Always require_llm: true (unlike conversation/documentation) —
+        # this subcommand has no --pass1-only option.
+        boot_result = Boot.call(require_llm: true, require_tracing: !options[:disable_tracing],
+          require_schema: options[:store] == true)
+        options = with_dashboard(boot_result, options, stop_flag, kind: "annotate", documents: 1)
+        sink = build_run_sink(boot_result, options, kind: "annotate")
+        source = build_kb_source(boot_result, options, stop_flag, sink:)
 
-      # Always require_llm: true (unlike conversation/documentation) —
-      # this subcommand has no --pass1-only option (see
-      # parse_knowledge_base_options), matching legacy's own
-      # KnowledgeBaseAnalyzer, which never skipped Pass 2 either.
-      boot_result = Boot.call(require_llm: true, require_tracing: !options[:disable_tracing],
-        require_schema: options[:store] == true)
-      options = with_dashboard(boot_result, options, stop_flag, kind: "annotate", documents: 1)
-      sink = build_run_sink(boot_result, options, kind: "annotate")
-      source = build_kb_source(boot_result, options, stop_flag, sink:)
+        refs = corpus_refs(input, options)
+        result = show(options) do
+          with_run(sink, stop_flag) { source.analyze(refs, store: options[:store], resume: options[:resume]) }
+        end
 
-      refs = corpus_refs(input, options)
-      result = show(options) do
-        with_run(sink, stop_flag) { source.analyze(refs, store: options[:store], resume: options[:resume]) }
+        paths = Formatters::KBReportWriter.write(result, options[:output_dir])
+        puts "\nGenerated:"
+        paths.each { |format, path| puts "  #{format.to_s.upcase}: #{path}" }
+
+        if options[:annotated]
+          annotated_paths = Formatters::KBAnnotatedDocWriter.write(result, options[:output_dir])
+          puts "  ANNOTATED: #{annotated_paths.size} file(s) in #{File.join(options[:output_dir], 'annotated')}/"
+        end
+
+        puts "\nArtifacts: #{result.metadata[:artifact_count]} " \
+          "| Stale: #{result.staleness_flags.size} " \
+          "| Files: #{result.metadata[:file_count]}"
       end
-
-      paths = Formatters::KBReportWriter.write(result, options[:output_dir])
-      puts "\nGenerated:"
-      paths.each { |format, path| puts "  #{format.to_s.upcase}: #{path}" }
-
-      if options[:annotated]
-        annotated_paths = Formatters::KBAnnotatedDocWriter.write(result, options[:output_dir])
-        puts "  ANNOTATED: #{annotated_paths.size} file(s) in #{File.join(options[:output_dir], 'annotated')}/"
-      end
-
-      puts "\nArtifacts: #{result.metadata[:artifact_count]} " \
-        "| Stale: #{result.staleness_flags.size} " \
-        "| Files: #{result.metadata[:file_count]}"
-    ensure
-      Signal.trap("INT", "DEFAULT")
     end
-    # Always require_llm: true — the classifier (Boot.call's own :ingest_classification chat) and
-    # the loader_drafter's :loader_drafting chat are both load-bearing collaborators of
-    # Ingest::Orchestrator; there is no --pass1-only-equivalent skip path for this subcommand,
-    # same call as run_knowledge_base's own require_llm: true (see that method's comment).
-    #
-    # No per-file rescue loop here (unlike run_conversation's): Ingest::Orchestrator#process
-    # already applies the same F11 partial-failure-isolation principle internally (rescues
-    # Analysis::Error/Core::Loaders::Error/Store::Error per file and routes to review_repo
-    # instead of raising), so nothing escapes #run for a single bad file — verified by reading
-    # that method rather than assumed.
-    # matching the shape of every other run_* method above.
+
+    # Always require_llm: true (classifier and loader_drafter are load-bearing).
+    # Ingest::Orchestrator#process isolates per-file errors internally and routes
+    # them to review_repo instead of raising.
     module_function def run_ingest(input, options)
-      stop_flag = StopFlag.new
-      install_interrupt_trap(stop_flag)
+      with_interrupt_trap do |stop_flag|
+        boot_result = Boot.call(require_llm: true, require_tracing: !options[:disable_tracing], require_schema: true)
+        options = options.merge(store: true)
+        options = with_dashboard(boot_result, options, stop_flag, kind: "ingest",
+          documents: ingest_document_count(input))
+        sink = build_run_sink(boot_result, options, kind: "ingest")
+        orchestrator = build_ingest_orchestrator(boot_result, options, stop_flag, sink:)
 
-      boot_result = Boot.call(require_llm: true, require_tracing: !options[:disable_tracing], require_schema: true)
-      options = options.merge(store: true)
-      options = with_dashboard(boot_result, options, stop_flag, kind: "ingest", documents: ingest_document_count(input))
-      sink = build_run_sink(boot_result, options, kind: "ingest")
-      orchestrator = build_ingest_orchestrator(boot_result, options, stop_flag, sink:)
+        counts = show(options) { with_run(sink, stop_flag) { orchestrator.run(input) } }
 
-      counts = show(options) { with_run(sink, stop_flag) { orchestrator.run(input) } }
-
-      puts "\nIngest complete:"
-      puts "  Dispatched: #{counts[:dispatched]}"
-      puts "  Queued for review: #{counts[:review_entries]}"
-      puts "  Loader drafted: #{counts[:drafted]}"
-    ensure
-      Signal.trap("INT", "DEFAULT")
+        puts "\nIngest complete:"
+        puts "  Dispatched: #{counts[:dispatched]}"
+        puts "  Queued for review: #{counts[:review_entries]}"
+        puts "  Loader drafted: #{counts[:drafted]}"
+      end
     end
     # write-file sequence, ported verbatim from legacy's own run_context.
     module_function def run_context(query, options)
       boot_result = Boot.call(require_llm: true, require_tracing: !options[:disable_tracing])
-      logger, instrumenter, breaker = build_collaborators
+      logger, instrumenter, breaker = build_collaborators({}, otel_instrumenter: boot_result.instrumenter)
 
       synthesizer = Retrieval::ContextSynthesizer.new(
         retriever: Store::PgHybridRetriever.new(db: boot_result.db, embedder: boot_result.embedder),
-        lm: boot_result.lm_factory.for(:context_synthesis),
+        synthesizer: LLM::Synthesizers::ContextSynthesizer.new(
+          client: boot_result.lm_factory.structured_client_for(:context_synthesis),
+          instrumenter:
+        ),
         breaker:, instrumenter:, logger:
       )
 
@@ -517,17 +496,8 @@ module SFL
     # --pass1-only wiring: Core::Pipeline#initialize requires both
     # pass_one:/pass_two: (see that class's constructor) even though
     # Pipeline#compile's own `pass_one_only:` kwarg (passed per-call by
-    # Analysis::Engine#analyze, forwarded from options[:pass1_only] above)
-    # already stubs every clause via Ports::Null::Annotator internally
-    # when true — #annotate never actually calls `pass_two` in that path
-    # (see Pipeline#annotate: `return Success(stub_annotate_all(pairs)) if
-    # pass_one_only`). So a real LLM::Engine built via EngineBuilder is
-    # never invoked when --pass1-only is set; injecting
-    # Ports::Null::Annotator.new here only satisfies the required kwarg
-    # cheaply, while Boot.call(require_llm: false) is what actually saves
-    # the API-key-validation/ChatFactory cost.
-    # of Pipeline's nine kwargs assembled by exactly one line; the card's own fix for what was 4x
-    # duplicated elsewhere, not something to fragment further within this one method.
+    # Pipeline#annotate skips `pass_two` when pass_one_only is true, so injecting
+    # Ports::Null::Annotator satisfies the required kwarg without building an LLM::Engine.
     module_function def build_pipeline(
       boot_result, options, breaker:, instrumenter:, logger:,
       section_registry: build_section_registry(boot_result, options, logger)
@@ -544,11 +514,11 @@ module SFL
       end
 
       clause_store = Store::PgClauseStore.new(boot_result.db)
-      embedding_store = options[:store] ? embedding_store(boot_result) : Core::Ports::Null::EmbeddingStore.new
+      embeddings = options[:store] ? embedding_store(boot_result) : Core::Ports::Null::EmbeddingStore.new
       embedder = options[:store] ? boot_result.embedder : Core::Ports::Null::Embedder.new
       cache = options[:resume] ? Core::Ports::FileCache.new : Core::Ports::Null::Cache.new
 
-      Core::Pipeline.new(pass_one:, pass_two:, clause_store:, embedding_store:, embedder:, cache:, logger:,
+      Core::Pipeline.new(pass_one:, pass_two:, clause_store:, embedding_store: embeddings, embedder:, cache:, logger:,
         instrumenter:, section_registry:)
     end
 
@@ -611,15 +581,23 @@ module SFL
     end
 
     # Opens the run row, yields, and closes it as finished, interrupted
-    # (Ctrl+C) or failed (an exception escaped).
+    # (Ctrl+C) or failed (a non-zero Integer exit code, or an exception escaped).
     module_function def with_run(sink, stop_flag)
       sink.start(0)
       status = "failed"
       result = yield
-      status = stop_flag.stopped? ? "interrupted" : "finished"
+      status = if stop_flag.stopped?
+        "interrupted"
+      elsif result.is_a?(Integer) && !result.zero?
+        "failed"
+      else
+        "finished"
+      end
       result
     ensure
       sink.finish(status:)
+      LLM::Tracing.flush
+      LLM::Tracing.shutdown
     end
 
     # The dashboard shows turn progress itself, so the `progress turn=N
@@ -629,7 +607,7 @@ module SFL
     module_function def build_conversation_engine(
       boot_result, options, stop_flag, sink: Core::Ports::Null::ProgressSink.new, section_registry: nil
     )
-      logger, instrumenter, breaker = build_collaborators(options)
+      logger, instrumenter, breaker = build_collaborators(options, otel_instrumenter: boot_result.instrumenter)
       section_registry ||= build_section_registry(boot_result, options, logger)
       pipeline = build_pipeline(boot_result, options, breaker:, instrumenter:, logger:, section_registry:)
       review_queue_repo = options[:store] ? Store::PgReviewQueueRepository.new(boot_result.db) : nil
@@ -670,7 +648,7 @@ module SFL
     module_function def build_kb_source(
       boot_result, options, stop_flag, sink: Core::Ports::Null::ProgressSink.new, section_registry: nil
     )
-      logger, instrumenter, breaker = build_collaborators(options)
+      logger, instrumenter, breaker = build_collaborators(options, otel_instrumenter: boot_result.instrumenter)
       section_registry ||= build_section_registry(boot_result, options, logger)
       pipeline = build_pipeline(boot_result, options, breaker:, instrumenter:, logger:, section_registry:)
       review_queue_repo = options[:store] ? Store::PgReviewQueueRepository.new(boot_result.db) : nil
@@ -696,7 +674,9 @@ module SFL
       section_registry = build_section_registry(boot_result, options, logger)
       conversation_engine = build_conversation_engine(boot_result, options, stop_flag, sink:, section_registry:)
       kb_source = build_kb_source(boot_result, options, stop_flag, sink:, section_registry:)
-      loader_drafter = Ingest::LoaderDrafter.new(lm: boot_result.lm_factory.for(:loader_drafting))
+      loader_drafter = Ingest::LoaderDrafter.new(
+        client: boot_result.lm_factory.structured_client_for(:loader_drafting)
+      )
       review_repo = Store::PgIngestReviewRepository.new(boot_result.db)
 
       Ingest::Orchestrator.new(
@@ -710,10 +690,11 @@ module SFL
     end
 
     # With the dashboard drawn, the log goes to its log panel instead of stderr.
-    module_function def build_collaborators(options = {})
+    module_function def build_collaborators(options = {}, otel_instrumenter: nil)
       dashboard = options[:dashboard]
       logger = Boot.logger(screen: dashboard && -> (level) { dashboard.logger(level:) })
-      instrumenter = Core::Ports::TimingInstrumenter.new
+      timing = Core::Ports::TimingInstrumenter.new
+      instrumenter = otel_instrumenter ? Core::Ports::CompositeInstrumenter.new(timing, otel_instrumenter) : timing
       breaker = Core::Ports::Null::Breaker.new
       [logger, instrumenter, breaker]
     end

@@ -12,7 +12,7 @@ module SFL
         class MissingSectionsError < Analysis::NarrativeError; end
 
         # Section key => [heading the model writes, intent carried over from
-        # the DSPy output fields (V1/V2 field descriptions)].
+        # the narrative output fields (V1/V2 field descriptions)].
         SECTIONS = {
           overview: ["Overview", "What this conversation is: topic, participants, setting"],
           cast_and_roles: ["Cast and roles", "Each speaker's role as the grammar reveals it"],

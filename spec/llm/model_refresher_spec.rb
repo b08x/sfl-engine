@@ -5,7 +5,7 @@ require "spec_helper"
 RSpec.describe SFL::LLM::ModelRefresher do
   def entry(provider, model_id)
     SFL::Core::Ports::ModelCatalog::Entry.new(provider:, model_id:, name: model_id, context_window: nil,
-      capabilities: ["chat"], pricing: {})
+      capabilities: ["chat"], pricing: {}, supported_parameters: [])
   end
 
   let(:store) do

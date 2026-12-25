@@ -21,14 +21,16 @@ RSpec.describe SFL::Dashboard::Sink do
 
     expect(board.state).to have_attributes(sections_total: 2, sections_done: 1, failures: 1, clauses: 3, defaulted: 1,
       current_item: "a.md", outcome: "interrupted")
-    expect(run_log.rows["r"]).to include(total: 2, done: 1, failed: 1, current_item: "a.md", status: "interrupted")
+    expect(run_log.rows["r"]).to include(total: 2, done: 1, failed: 1, clauses: 3, defaulted: 1,
+      current_item: "a.md", status: "interrupted")
   end
 
-  it "skips #item on a sink that has none" do
+  it "skips #item and #note on a sink that has none" do
     plain = described_class.new(inner: SFL::Core::Ports::Null::ProgressSink.new, board:)
     plain.item("x")
+    plain.note(clauses: 2, defaulted: 1)
     plain.advance
 
-    expect(board.state.current_item).to eq("x")
+    expect(board.state).to have_attributes(current_item: "x", clauses: 2, defaulted: 1)
   end
 end

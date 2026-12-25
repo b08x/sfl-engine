@@ -13,7 +13,7 @@ RSpec.describe SFL::Core::Ports::Fake::ModelStore do
 
   def entry(model_id)
     SFL::Core::Ports::ModelCatalog::Entry.new(provider: "ollama", model_id:, name: model_id, context_window: nil,
-      capabilities: ["chat"], pricing: {})
+      capabilities: ["chat"], pricing: {}, supported_parameters: [])
   end
 
   it "upserts listed models and flags the provider's missing ones without deleting them" do

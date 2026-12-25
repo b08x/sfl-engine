@@ -162,7 +162,7 @@ Derivation: `7d20698c21a4d622fc74cd171a63750c0b3935ad5be891850f13ed26960c70e1`
 
 **SFL Framework**: Two-Pass SFL Engine (sfl-engine)
 - **Pass 1**: Syntactic parsing (spaCy) + Ideational extraction (process types, participants)
-- **Pass 2**: Interpersonal annotation (DSPy.rb + LLM) → mood, modality, tenor, attitude
+- **Pass 2**: Interpersonal annotation (RubyLLM + Schematist) → mood, modality, tenor, attitude
 
 **Tenor Scale**: 0.0 (informal/casual) ↔ 1.0 (formal/technical)
 **Modality Scale**: 0.0 (hedged/uncertain) ↔ 1.0 (certain/assertive)

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "dspy"
 require "ratatui_ruby"
 
 # Which display a foreground run gets: the full-screen dashboard on a

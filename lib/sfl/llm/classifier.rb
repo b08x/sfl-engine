@@ -1,34 +1,45 @@
 # frozen_string_literal: true
 
-require "dspy"
+require "json"
 
 module SFL
   module LLM
     # Real Core::Ports::Classifier adapter: sends a file sample to an LLM
-    # constrained by Signatures::ClassificationSignature.
+    # through StructuredClient constrained by Contracts::ClassificationContract.
     class Classifier
       include Core::Ports::Classifier
 
-      # @param lm [DSPy::LM]
-      # @param breaker [#call] Core::Ports::Breaker-compatible
-      # @param logger [#debug,#info,#warn,#error] Core::Ports::Logger-compatible
-      def initialize(lm:, breaker: Core::Ports::Null::Breaker.new, logger: Core::Ports::Null::Logger.new)
-        @lm = lm
-        @breaker = breaker
-        @logger = logger
+      INSTRUCTIONS = "Classify this file sample for an ingest pipeline that routes files to " \
+        "conversation, knowledge_base, or documentation analysis modes."
 
-        @predictor = DSPy::Predict.new(Signatures::ClassificationSignature).tap do |p|
-          p.configure { |c| c.lm = lm }
-        end
+      # @param client [StructuredClient]
+      # @param breaker [#call] Core::Ports::Breaker-compatible
+      # @param instrumenter [Core::Ports::Instrumenter]
+      # @param logger [#debug,#info,#warn,#error] Core::Ports::Logger-compatible
+      def initialize(
+        client:,
+        breaker: Core::Ports::Null::Breaker.new,
+        instrumenter: Core::Ports::Null::Instrumenter.new,
+        logger: Core::Ports::Null::Logger.new
+      )
+        @client = client
+        @breaker = breaker
+        @instrumenter = instrumenter
+        @logger = logger
       end
 
       # @param sample [String]
       # @param path [String] the file's original path
       # @return [Core::Types::ClassificationResult]
       def classify(sample, path)
-        raw = breaker.call("classifier.classify") { fetch(sample, path) }
+        raw = instrumenter.instrument("llm.classify", path:) do
+          breaker.call("classifier.classify") { fetch(sample, path) }
+        end
         Core::Types::ClassificationResult.new(
-          format: raw.fetch(:format), mode: raw.fetch(:mode), confidence: raw.fetch(:confidence), reasoning: raw.fetch(:reasoning)
+          format: raw.fetch(:format),
+          mode: raw.fetch(:mode),
+          confidence: raw.fetch(:confidence),
+          reasoning: raw.fetch(:reasoning)
         )
       rescue => e
         logger.warn("ingest classifier failed", error_class: e.class, error_message: e.message)
@@ -37,12 +48,14 @@ module SFL
         )
       end
 
-      attr_reader :lm, :breaker, :logger, :predictor
-      private :lm, :breaker, :logger, :predictor
+      private attr_reader :client, :breaker, :instrumenter, :logger
 
       private def fetch(sample, path)
-        result = predictor.call(path:, sample:)
-        result.to_h
+        client.call(
+          contract: Contracts::ClassificationContract,
+          instructions: INSTRUCTIONS,
+          prompt: JSON.generate(path:, sample:)
+        )
       end
     end
   end

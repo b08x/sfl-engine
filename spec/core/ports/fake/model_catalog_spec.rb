@@ -5,7 +5,7 @@ require "spec_helper"
 RSpec.describe SFL::Core::Ports::Fake::ModelCatalog do
   let(:entry) do
     SFL::Core::Ports::ModelCatalog::Entry.new(provider: "p", model_id: "m", name: nil, context_window: nil,
-      capabilities: [], pricing: {})
+      capabilities: [], pricing: {}, supported_parameters: [])
   end
 
   it "returns its entries and claims their providers" do

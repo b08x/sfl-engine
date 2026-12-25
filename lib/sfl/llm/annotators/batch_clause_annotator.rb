@@ -1,41 +1,69 @@
 # frozen_string_literal: true
 
-require "dspy"
+require "json"
 
 module SFL
   module LLM
     module Annotators
-      # Calls the LLM once for many clauses' Pass 2 annotations — the
-      # batched counterpart to ClauseAnnotator.
+      # Calls the LLM once for a chunk of clauses' Pass 2 annotations via
+      # SFL::LLM::StructuredClient and BatchClauseAnnotationContract.
+      # Separates read-only context_clauses from indexed target_clauses and
+      # rejects out-of-bounds or duplicate returned indices as ContractViolation.
       class BatchClauseAnnotator
-        # @param lm [DSPy::LM] The language model configuration for this task
-        def initialize(lm:, instrumenter: Core::Ports::Null::Instrumenter.new)
-          @lm = lm
+        INSTRUCTIONS = "Analyze each indexed entry in target_clauses using read-only context_clauses " \
+          "for discourse reference only. Return exactly one annotation per target clause with matching " \
+          "index; never annotate context_clauses."
+
+        # @param client [StructuredClient]
+        # @param instrumenter [Core::Ports::Instrumenter]
+        def initialize(client:, instrumenter: Core::Ports::Null::Instrumenter.new)
+          @client = client
           @instrumenter = instrumenter
-          @predictor = DSPy::Predict.new(Signatures::BatchClauseAnnotationSignature).tap do |p|
-            p.configure { |c| c.lm = lm }
-          end
         end
 
-        # @param contexts [Array<Hash>] each a :index plus the same keys ClauseAnnotator takes
-        # @return [Array<Hash>] one Hash per annotation the LLM returned, symbol-keyed
-        def call(contexts)
-          clauses_json = contexts.map.with_index { |c, i| "#{i}: #{c.to_json}" }.join("\n")
-          raw = instrumenter.instrument("pass_two.provider_request", provider: lm.class.name) do
-            @predictor.call(clauses: clauses_json)
+        # @param contexts [Array<Hash>] target clauses indexed 0...contexts.size
+        # @param context_clauses [Array<Hash>] optional read-only preceding clauses (unindexed)
+        # @return [Array<Hash>] validated symbol-keyed annotation hashes
+        def call(contexts, context_clauses: [])
+          prompt = format_prompt(contexts, context_clauses)
+          result = instrumenter.instrument("pass_two.provider_request", provider: client.class.name) do
+            client.call(contract: Contracts::BatchClauseAnnotationContract, instructions: INSTRUCTIONS, prompt:)
           end
-          serialized = instrumenter.instrument("pass_two.parse.deserialization") { raw.to_h }
-          normalized = instrumenter.instrument("pass_two.parse.normalization") { ResponseSymbolizer.call(serialized) }
-          instrumenter.instrument("pass_two.parse.classification") { normalized.fetch(:annotations) }
-        rescue TypeError => e
-          raise unless LLM::MalformedResponse.from_predictor?(e)
-
-          raise LLM::MalformedResponse, "batch response could not be decoded: #{e.message}"
+          annotations = result.fetch(:annotations)
+          validate_indices!(annotations, contexts.size, result)
+          instrumenter.instrument("pass_two.parse.classification") { annotations }
         end
 
-        private
+        private attr_reader :client, :instrumenter
 
-        attr_reader :lm, :instrumenter
+        private def format_prompt(target_contexts, context_clauses)
+          indexed_targets = target_contexts.map.with_index { |ctx, idx| ctx.merge(index: idx) }
+          payload = { target_clauses: indexed_targets }
+          payload[:context_clauses] = context_clauses unless context_clauses.empty?
+          JSON.generate(payload)
+        end
+
+        private def validate_indices!(annotations, size, raw_result)
+          errors = []
+          seen = {}
+
+          annotations.each_with_index do |annotation, pos|
+            idx = annotation[:index]
+            if !idx.is_a?(Integer) || idx.negative? || idx >= size
+              errors << index_error(pos, "out_of_bounds", "index #{idx.inspect} outside 0...#{size}")
+            elsif seen.key?(idx)
+              errors << index_error(pos, "duplicate_index", "duplicate index #{idx} (first seen at #{seen[idx]})")
+            else
+              seen[idx] = pos
+            end
+          end
+
+          raise ContractViolation.new(errors:, raw_content: raw_result) unless errors.empty?
+        end
+
+        private def index_error(pos, type, detail)
+          { data_pointer: "/annotations/#{pos}/index", schema_pointer: "/properties/annotations/items/properties/index", type:, detail: }
+        end
       end
     end
   end

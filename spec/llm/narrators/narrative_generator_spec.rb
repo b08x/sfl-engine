@@ -55,7 +55,7 @@ RSpec.describe SFL::LLM::Narrators::NarrativeGenerator do
   end
 
   describe "#initialize" do
-    it "accepts each variant without touching DSPy predictors" do
+    it "accepts each variant from NarrativeVariants" do
       %i[v0 v1 v2].each do |variant|
         expect { described_class.new(**credentials, variant:) }.not_to raise_error
       end
@@ -105,7 +105,7 @@ RSpec.describe SFL::LLM::Narrators::NarrativeGenerator do
       generator.call("digest")
 
       expect(chat).to have_received(:with_instructions).with(a_string_including(
-        SFL::LLM::Signatures::NarrativeSignatureV1.description,
+        SFL::LLM::Narrators::NarrativeVariants::VARIANTS[:v1],
         "## Overview", "## Cast and roles", "## Interpersonal dynamics",
         "## Conversational arc", "## Data quality", "## Takeaways"
       ))

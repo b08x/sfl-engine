@@ -11,15 +11,18 @@ module SFL
         lm_factory:,
         breaker: Core::Ports::Null::Breaker.new,
         instrumenter: Core::Ports::Null::Instrumenter.new,
-        logger: Core::Ports::Null::Logger.new
+        logger: Core::Ports::Null::Logger.new,
+        supported_parameters: nil
       )
         annotation_config = config.for(:pass_two_annotation)
         Engine.new(
           clause_annotator: Annotators::ClauseAnnotator.new(
-            lm: lm_factory.for(:pass_two_annotation), instrumenter:
+            client: lm_factory.structured_client_for(:pass_two_annotation, supported_parameters:, logger:),
+            instrumenter:
           ),
           batch_clause_annotator: Annotators::BatchClauseAnnotator.new(
-            lm: lm_factory.for(:pass_two_batch_annotation), instrumenter:
+            client: lm_factory.structured_client_for(:pass_two_batch_annotation, supported_parameters:, logger:),
+            instrumenter:
           ),
           breaker:,
           instrumenter:,

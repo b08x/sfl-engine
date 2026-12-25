@@ -33,7 +33,7 @@ module SFL
         private def entry(model)
           id = model.fetch("name")
           Core::Ports::ModelCatalog::Entry.new(provider: PROVIDER, model_id: id, name: id, context_window: nil,
-            capabilities: capabilities(id), pricing: {})
+            capabilities: capabilities(id), pricing: {}, supported_parameters: [])
         end
 
         private def capabilities(id)

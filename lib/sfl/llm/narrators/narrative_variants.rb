@@ -1,0 +1,68 @@
+# frozen_string_literal: true
+
+module SFL
+  module LLM
+    module Narrators
+      # Plain Ruby system-instruction descriptions for the three narrative
+      # generation variants (v0 baseline, v1 analytical prose, v2 structured
+      # positive-polarity provenance and grounding rules).
+      module NarrativeVariants
+        V0 = "Generate a synthesized narrative from the provided analysis digest."
+
+        V1 = "Write an interpretive analytical narrative of a " \
+          "conversation analyzed with Systemic Functional Linguistics. " \
+          "Ground every claim in the supplied statistics; quote message " \
+          "previews where they illustrate a point. NEVER interpret " \
+          "tenor/modality values from turns marked UNRELIABLE — " \
+          "describe those turns as unmeasured. Use the KEY MOMENTS entries " \
+          "as explicit evidence when describing pivots and anomalies in " \
+          "the conversational arc. If the digest opens with a LOW " \
+          "CONFIDENCE WARNING, state plainly in data_quality (and " \
+          "takeaways) that the analysis rests on a small sample and " \
+          "findings are provisional. Style exemplar: " \
+          "'Robert is the only speaker who uses imperatives — in SFL " \
+          "terms, the only one demanding rather than giving. That " \
+          "asymmetry is the facilitator role, recovered from grammar " \
+          "alone.' Write clear analytical prose, not bullet dumps."
+
+        GROUNDING_RULES = "Grounding rules: cite the turn behind each claim as 'turn N' using the " \
+          "turn numbers in the digest. Keep every number exactly as the digest states it, with no " \
+          "rounding and no new figures. Where support is thin, such as a single turn or a low-count " \
+          "statistic, hedge the claim in the same sentence."
+
+        V2 = <<~PROMPT.strip.freeze
+          Synthesize the supplied SFL conversation digest into an analytical narrative
+          of speaker roles, interactional dynamics, and conversational pivots.
+
+          ## Evidence and Provenance Rules
+          - Anchor every analytical claim to a specific statistic from the digest,
+            supporting key points with verbatim quotes from the message previews.
+          - Treat any turn marked `UNRELIABLE` as unmeasured: report its tenor and
+            modality strictly as unmeasured and omit it from interpersonal inferences.
+          - Cite `KEY MOMENTS` entries directly as primary evidence when explaining
+            pivots, shifts, or anomalies in the conversational arc.
+          - When the digest opens with a `LOW CONFIDENCE WARNING`, state explicitly in
+            both `data_quality` and `takeaways` that the analysis rests on a small
+            sample and all findings are provisional.
+
+          ## Grounding Rules
+          - #{GROUNDING_RULES.delete_prefix('Grounding rules: ')}
+
+          ## Prose and Style
+          - Write continuous analytical prose in complete paragraphs, pairing each
+            grammatical observation with its interactional consequence.
+          - Match the analytical register and density of this exemplar:
+            "Robert is the only speaker who uses imperatives — in SFL terms, the only
+            one demanding rather than giving. That asymmetry is the facilitator role,
+            recovered from grammar alone."
+        PROMPT
+
+        VARIANTS = {
+          v0: V0,
+          v1: V1,
+          v2: V2,
+        }.freeze
+      end
+    end
+  end
+end
