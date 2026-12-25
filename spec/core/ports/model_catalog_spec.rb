@@ -12,8 +12,10 @@ RSpec.describe SFL::Core::Ports::ModelCatalog do
   end
 
   it "turns an entry into a row hash" do
-    entry = described_class::Entry.new(provider: "p", model_id: "m", name: "M", context_window: 1, capabilities: [], pricing: {})
+    entry = described_class::Entry.new(provider: "p", model_id: "m", name: "M", context_window: 1,
+      capabilities: [], pricing: {}, supported_parameters: [])
 
-    expect(entry.to_row).to eq(provider: "p", model_id: "m", name: "M", context_window: 1, capabilities: [], pricing: {})
+    expect(entry.to_row).to eq(provider: "p", model_id: "m", name: "M", context_window: 1,
+      capabilities: [], pricing: {}, supported_parameters: [])
   end
 end

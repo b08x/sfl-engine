@@ -11,7 +11,7 @@ module SFL
     # and textual metafunctions via an LLM. Implements Ports::Annotator so
     # the pipeline never depends on ruby_llm directly.
     #
-    # Replaces the legacy DSPy-based PassTwoEngine (track decision 7):
+    # Replaces the legacy PassTwoEngine (track decision 7):
     # no provider-fallback chain, no CognitiveGas/rolling-synthesis
     # machinery (that belonged to the quarantined GEB sprint jobs, which
     # track decision 12 explicitly drops) — one provider per Engine
@@ -278,7 +278,7 @@ module SFL
         status ? RETRYABLE_HTTP_STATUSES.include?(status) : false
       end
 
-      # DSPy/ruby_llm adapter errors carry the provider status inside their
+      # Provider adapter errors carry the HTTP status inside their
       # message ("OpenAI adapter error: {status: 400, ...}") rather than as a
       # typed attribute, so the status is read off #status when the error
       # exposes one and parsed out of the message otherwise. An error with no

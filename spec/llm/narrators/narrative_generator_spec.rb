@@ -55,7 +55,7 @@ RSpec.describe SFL::LLM::Narrators::NarrativeGenerator do
   end
 
   describe "#initialize" do
-    it "accepts each variant without touching DSPy predictors" do
+    it "accepts each variant from NarrativeVariants" do
       %i[v0 v1 v2].each do |variant|
         expect { described_class.new(**credentials, variant:) }.not_to raise_error
       end

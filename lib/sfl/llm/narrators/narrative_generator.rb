@@ -8,10 +8,9 @@ module SFL
       # Calls the LLM to write the six-section interpretive narrative —
       # the `narrator:` duck Analysis::NarrativeGenerator requires.
       #
-      # The request goes through RubyLLM, not DSPy. The provider, model and
+      # The request goes through RubyLLM. The provider, model and
       # API key are plain values the CLI passes in (LMFactory#credentials_for
-      # on the :narrative_generation TaskConfig); no DSPy object is built or
-      # read. The sections
+      # on the :narrative_generation TaskConfig). The sections
       # are parsed from headed text by SectionParser, so no JSON is requested
       # or prefilled.
       class NarrativeGenerator

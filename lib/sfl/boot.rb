@@ -9,7 +9,7 @@ module SFL
   # arguments.
   #
   # Key differences from legacy:
-  # - Per-task LLM config instead of global DSPY_PROVIDER/model
+  # - Per-task LLM config instead of global provider/model env vars
   # - No auto-migration: #connect_db only connects + installs extensions
   # - Pass 1 runs as a subprocess sidecar, avoiding require-time Python hazards
   #
@@ -29,7 +29,7 @@ module SFL
       loader_drafting
     ].freeze
 
-    # Default provider for Pass 2 tasks, carried over from legacy's DSPY_PROVIDER.
+    # Default provider for Pass 2 tasks.
     DEFAULT_PROVIDER = :openrouter
 
     # context_synthesis defaults to pass_two_annotation's provider/model when not

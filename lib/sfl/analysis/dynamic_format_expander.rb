@@ -38,8 +38,7 @@ module SFL
     #     at llm/engine.rb:109. A hard failure is re-runnable; bad attribution
     #     baked into speaker profiles is not detectable after the fact.
     # rubocop:disable Metrics/ModuleLength -- one boundary (parse -> validate/normalize -> write)
-    # already decomposed into single-purpose methods; the length is the sum of those steps plus
-    # the DSPy signature that has to live alongside them, not one long method.
+    # already decomposed into single-purpose methods, not one long method.
     module DynamicFormatExpander
       extend Dry::Monads[:result]
 

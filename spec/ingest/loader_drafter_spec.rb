@@ -4,7 +4,7 @@ require "spec_helper"
 require "tmpdir"
 require "fileutils"
 
-# A predictor response shaped like DSPy::Predict's typed output struct:
+# A stub response carrying the LoaderDraftContract fields:
 # the drafter only calls #to_h on it and works in symbol-keyed Hashes.
 LoaderDraftResponse = Struct.new(:class_name, :ruby_source, :field_mapping_explanation, :confidence,
   keyword_init: true)
