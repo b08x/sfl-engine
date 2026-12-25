@@ -62,6 +62,8 @@ RSpec.describe SFL::LLM::Tracing do
   end
 
   describe ".flush and .shutdown" do
+    before { described_class.instance_variable_set(:@shutdown_called, false) }
+
     it "delegates to OpenTelemetry.tracer_provider with timeout" do
       provider = instance_double(OpenTelemetry::SDK::Trace::TracerProvider, force_flush: 0, shutdown: 0)
       allow(OpenTelemetry).to receive(:tracer_provider).and_return(provider)

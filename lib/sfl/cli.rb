@@ -9,30 +9,18 @@ module SFL
   # sfl-analyze command line interface. Owns argv parsing, terminal
   # output, and exit codes — and nothing else. All logic lives in
   # Boot/Core::Pipeline/Analysis::Engine/Analysis::KnowledgeBaseSource/
+  # Analysis::NarrativeGenerator/Ingest::Orchestrator/
   # Retrieval::ContextSynthesizer; `.parse` is a pure function so it is
   # testable without touching a database or LLM.
   #
-  # Scope for this slice: four subcommands (conversation, documentation,
-  # knowledge-base, context). Deliberately NOT ported, each for a
-  # documented reason:
-  #   - `narrate <analysis.json>` — needs Analysis::NarrativeGenerator::
-  #     Digest.from_json, which Phase 3 explicitly left unbuilt (see that
-  #     class's own comment). The `--narrative` flag WITHIN conversation/
-  #     documentation (Digest.from_result, which DOES exist) is in scope
-  #     and implemented below.
-  #   - `tui` subcommand / any `--live` flag — superseded by track
-  #     decision 10 (GUI replaces TUI) and belongs to Phase 5's `jobs/`
-  #     work (Sidekiq/Gush), not this phase.
-  #   - `--sprint-id` — GEB-sprint machinery, stays quarantined to
-  #     experiments/ (Phase 5); Formatters::MarkdownFormatter already
-  #     dropped support for it.
-  #   - interactive Chat::Session wiring (legacy's `run_tui`) — Phase 5
-  #     (track decision 11), lib/sfl/chat/ doesn't exist yet.
-  # rubocop:disable Metrics/ModuleLength -- an entry point's job is argv parsing (four
-  # parse_*_options methods) plus four run_* use-case drivers plus the one wiring factory that
-  # replaces what used to be 4x duplicated (build_pipeline) plus shared small helpers
-  # (progress printers, the interrupt trap, report/narrative writers) — StopFlag already got its
-  # own file precisely because it IS a separable concern; this is what's left after that split.
+  # Implements six subcommands: `conversation`, `documentation`,
+  # `knowledge-base`, `ingest`, `context`, and `narrate`. The terminal
+  # UI lives separately at `exe/sfl-tui` (`lib/sfl/tui/`), and chat
+  # session support lives under `lib/sfl/chat/`.
+  # rubocop:disable Metrics/ModuleLength -- an entry point's job is argv parsing,
+  # per-subcommand run_* drivers, the shared wiring factory, and small helpers
+  # (progress printers, interrupt trap, report/narrative writers). StopFlag owns
+  # its own file as a separable concern; this is what remains after that split.
   module CLI
     class UsageError < SFL::Error; end
 

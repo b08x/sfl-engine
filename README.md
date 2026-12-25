@@ -4,86 +4,134 @@
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![spaCy](https://img.shields.io/badge/spaCy-~3.8-09A3D5)](https://spacy.io/)
 
-SFL Engine annotates text with Systemic Functional Linguistics (SFL) metadata and uses that metadata when retrieving text for an LLM. The mechanism fits in one sentence; the convictions behind it take a page.
+SFL Engine annotates text with Systemic Functional Linguistics (SFL) metadata—separating **what** a clause says from **how** it says it—and stores both as queryable columns in Postgres so retrieval can filter on stance before text reaches an LLM context window.
 
 ## Why this engine exists
 
-This engine exists to serve intentions I could not act on before building it: to store what a text says and how it says it as two separate, queryable facts, and to retrieve on either. The "how" is not decoration; it is often the thing I am actually looking for.
+Vector similarity alone pools a clause's topic and its stance into one embedding. A hedging claim and an asserting paraphrase can land close together, even though the difference between them is often the exact thing you need to query.
 
-By "how," I mean stance: whether a sentence asserts, hedges, instructs or worries; whether a speaker positions themselves above, below or alongside the listener; whether a claim is presented as a finding or offered as a guess.
+[Systemic Functional Linguistics](https://en.wikipedia.org/wiki/Systemic_functional_linguistics) treats each clause as doing distinct kinds of work at once, called *metafunctions*:
+- **Ideational** payload: what happened (processes, participants, circumstances).
+- **Interpersonal** payload: how it is presented (mood, modality, tenor, attitude).
 
-Vector similarity alone cannot serve the second intention. A single embedding pools a clause's topic and its stance into one point, so a hedging and an asserting paraphrase can land close together — and what I needed was the difference between them, kept as data in its own right. Stance is the dimension I notice first when I read closely; this engine exists to lift it out of that blur.
+The theory also includes a *textual* metafunction; this engine's storage split leads with the two that its retrieval hypothesis depends on:
 
-The theory that names those distinctions is Systemic Functional Linguistics — Halliday's account of language as choice-in-context, in which one clause simultaneously does several kinds of work, its *metafunctions*: an **ideational** payload (what happened: processes, participants, circumstances) and an **interpersonal** payload (how it is presented: mood, modality, tenor, attitude). Halliday's theory also describes a third, *textual* metafunction; the engine's payload split leads with the two its retrieval hypothesis depends on.
+- **Payload separation.** Ideational and interpersonal fields live in separate tables (`ideational_payloads` and `interpersonal_payloads`, migrations `002` and `003`). Retrieval can filter clauses by interpersonal values before assembling model context.
+- **Clause-level units.** Storage and retrieval operate on clauses, not fixed-token chunks. One clause carries one process, its participants, its circumstances, and one stance.
 
-SFL has, in its published tradition — Halliday's An Introduction to Functional Grammar and its line of applications — been a close-reading framework for humans. This engine uses it the other way round: as a feature-extraction schema for machines. Annotation turns stance from something a prompt can *ask* a model to respect into something a query can *filter on* — and that difference is structural. A prompt instruction is a suggestion — no code path enforces it; a scalar filter that excludes a clause before the model's context is ever assembled is a guarantee (`pg_hybrid_retriever.rb:64`, `context_synthesizer.rb:46`) — of exclusion, not of annotation truth: the filter enforces what Pass 2 recorded, so a mislabeled clause is excluded by its mislabel, not by its stance.
+A prompt instruction can only ask a model to prefer assertions over hedges. A scalar filter in `Store::PgHybridRetriever` (`lib/sfl/store/pg_hybrid_retriever.rb`) and `Retrieval::ContextSynthesizer#synthesize` (`lib/sfl/retrieval/context_synthesizer.rb`) enforces exclusion in SQL before the context window is built. That guarantee covers **exclusion**, not **annotation truth**: if Pass 2 records the wrong label, the filter excludes or admits the clause based on that mislabel.
 
-The engine's founding bet is that the second kind of defense is the one worth engineering — a bet with a named promotion condition: the day `rake eval:run_unseen` scores stance-filtered retrieval against prompt-only retrieval on the held-out set, the bet retires into a finding.
+The engine's founding bet is that structural filtering beats prompt-only steering. Its promotion condition is explicit: `rake eval:run_unseen` (`rakelib/eval.rake`) will settle the bet once it scores stance-filtered retrieval against prompt-only retrieval on the held-out set. Today it annotates held-out conversations 11–14.
 
-The database schema is that theory rendered into queryable form, and two storage decisions are its visible faces:
+### Why flattened summaries fail — and where clause-level annotation helps
 
-- **Payload separation.** The ideational and interpersonal payloads do not share a table. Facts live in one table, stance in another — `ideational_payloads` and `interpersonal_payloads` (migrations 002/003). This is not normalization for its own sake; it is what makes "how was this said" a filterable dimension in its own right rather than a paraphrase of "what was said." Retrieval can filter clauses by their interpersonal values before any text reaches the LLM.
-- **Clause-level units.** The unit of storage and retrieval is the clause, not a token-count chunk. A fixed-size chunk is a computational convenience; a clause is a complete unit of meaning — one process, its participants, its circumstances, one stance — so what gets retrieved is whole. (These terms are fixed in the Glossary, below the reference line.)
+Reducing speech to a flat summary has always been easy to misuse:
 
-## Design principles
+- **Before AI:** In the 1952 **Derek Bentley** case (pardoned 1998), a single flattened phrase (*"Let him have it, Chris"*) helped carry a murder conviction once intonation and context disappeared—and forensic linguist Malcolm Coulthard later showed the written confession didn't match Bentley's own speech patterns. In the US, Roger Shuy's *Language Crimes* documented the same pattern in interrogation transcripts: dropped hedges, merged turns, and obscured speaker attribution.
+- **With AI automation:** The same failure mode now runs at software speed. In ***Williams v. State*** (Indiana Court of Appeals, July 2026), an appellate panel flagged an official trial transcript with likely AI-assisted attribution errors—the State's motion and closing argument attributed to the judge, and a defendant's objection attributed to the bailiff. In ***ATG Capital Opportunities Fund LP v. Lane*** (Delaware Court of Chancery, Aug 2026), sanitized board minutes framed a rights plan as protecting stockholders while an automated transcript captured the board calling it necessary to stay in place.
 
-Here is what those convictions cost and buy in code. Nine of the ten principles below are enforced somewhere checkable — a spec, a gate, a code path or an audit doc — noted inline; principle 9 is the named exception, held by convention and review.
+The same structural split works constructively when it preserves provenance. In counselor training, **MITI 4.2.1** (Motivational Interviewing Treatment Integrity) separates relational stance (*Empathy*, *Partnership*) from utterance-level behavior counts (*Questions*, *Reflections*, *Advising without permission*). Open annotated corpora like **AnnoMI** tag simulated therapy conversations utterance by utterance so trainees can see *how* they spoke—asking vs. directing, reflecting vs. confronting—not just what topic was covered.
 
-1. **Defense is structural, not behavioral.** Retrieval filters run against stored metadata, before the model's context is assembled. A clause that fails the filter never enters the context window (`lib/sfl/store/pg_hybrid_retriever.rb:64`, `lib/sfl/retrieval/context_synthesizer.rb:46`).
-2. **LLM output is untrusted data, never code.** When ingest meets a file shape no loader recognizes, the LLM's candidate loader is parsed (never `eval`'d), gated on three gates, and written into a quarantine directory the runtime never loads. Promotion into `lib/` is a human copy, never a code path. Incident `4a53727` — one bad draft dropped into the autoloaded tree, failing the whole test suite — is why this is a permanent constraint rather than a preference.
-3. **One bad input never halts the run.** Ingest isolates failure per file: a file that fails is recorded in the review queue, and the rest of the run continues (`spec/ingest/orchestrator_spec.rb:191`).
-4. **Degradation is truthful, never silently fudged.** An out-of-range annotation value is rejected by contract and degraded with recorded provenance, not rescaled to fit. Fallback annotations are marked as fallback and excluded from what retrieval can cite — a fallback should never silently ground an answer (the type contract constrains modality to 0.0–1.0, `lib/sfl/core/types/modality_weight.rb:11`).
-5. **Determinism where rules work; models where semantics need them.** Pass 1 is deterministic syntactic parsing; Pass 2 is LLM annotation. Annotation provenance is recorded — a fallback value is marked as fallback — so a degraded value is never mistaken for a finding (`lib/sfl/llm/degradation.rb:24`).
-6. **Citations are checked, not trusted.** The context synthesizer maps the model's citation numbers to real clause ids and drops the out-of-range ones (`lib/sfl/retrieval/context_synthesizer.rb:125`).
-7. **Configuration flows one way.** `SFL::Boot` is the only code that reads `ENV`; every other class receives its configuration as injected arguments, and a spec fails on any other `ENV` read under `lib/`, `exe/` or `rakelib/`.
-8. **Review is human and named.** Review decisions are refused without `SFL_REVIEWER_NAME`, and annotation review is read-only in the UI — the decision trail is not editable from the review screen (`lib/sfl/tui/browse/commands.rb:13`).
-9. **Naming is vocabulary.** *Document*, *section* and *clause* mean specific things (see the Glossary), everywhere — code, specs, CLI output and docs; the check is convention and review, not a spec or a gate.
-10. **Docs are audit, not brochure.** `docs/gem-inventory.md` records what every dependency does — and which ones do nothing — with cited call sites; documentation commits pin claims to verified behavior.
+In this repo, an earlier bug accidentally reproduced the flattening failure mode on a 48-turn chat export: `message_preview` fragments were sent to three generations of Claude in Langfuse while 22 `task_callback` prompts were dropped by reading flat `content` instead of `contentChunks`. All three models produced confident, grammatically consistent role stories from an export that had erased half the questions.
+
+Three engineering rules in the current engine came directly out of that:
+1. **Separate unmeasured side channels from measured clauses.** `Core::Loaders::MistralExportSource` keeps reasoning chunks and canceled/non-text callbacks out of clause metrics (`unmeasured: true`).
+2. **Stop flattening sub-turns into one averaged row.** Averaging multiple callbacks and replies into a single `tenor` score describes no moment that actually happened.
+3. **Preserve per-clause mood counts.** One `dominant_mood` label hides embedded interrogatives and imperatives.
+
+## Concrete example
+
+Take two clauses that differ only in stance (illustrative values, not captured CLI output):
+
+| Clause | Interpersonal payload (illustrative) |
+| --- | --- |
+| "The migration might be safe." | modality `0.2` — hedging |
+| "The migration is safe." | modality `0.9` — asserting |
+
+A retrieval filter admitting only modality `>= 0.8` drops the hedging clause in SQL before text reaches the LLM (`Store::PgHybridRetriever`, `Retrieval::ContextSynthesizer#synthesize`). Modality values are constrained to `0.0–1.0` by `Core::Types::ModalityWeight` (`lib/sfl/core/types/modality_weight.rb`).
+
+```mermaid
+flowchart LR
+  subgraph C["Two clauses"]
+    A["&quot;might be safe&quot; (modality 0.2)"]
+    B["&quot;is safe&quot; (modality 0.9)"]
+  end
+  F["SQL filter: modality >= 0.8"]
+  L["LLM context window"]
+  A --> F
+  B --> F
+  F -->|excluded| X["Dropped before assembly"]
+  F -->|admitted| L
+```
 
 ## How the engine works
 
-The boundary between the two passes is deliberate: everything true of Pass 1 — deterministic, exact — is only *claimed* of Pass 2 — model output, provenance-recorded, fallback-marked — and that difference is why principles 2 and 4 exist. Within that frame, the engine compiles text into annotated clauses in two passes with a hard boundary between them; the clauses then flow through storage, retrieval, analysis and evaluation:
+```mermaid
+flowchart LR
+  In["Input file / chat export"] --> P1["Pass 1: spaCy sidecar<br/>(deterministic)"]
+  P1 -->|clauses| P2["Pass 2: LLM::Engine<br/>(provenance-recorded)"]
+  P1 -->|failure| Stop["Failure(:pass_one_failed)"]
+  P2 --> DB[("Postgres + pgvector<br/>ideational / interpersonal<br/>+ unmeasured events")]
+  DB --> Ret["PgHybridRetriever<br/>+ ContextSynthesizer"]
+  Ret --> Out["Cited answer"]
+```
 
-- **Pass 1** — deterministic syntactic parsing that finds clauses, process types, participants and circumstances. It runs as a Python spaCy sidecar over NDJSON, behind a typed port, so the rest of the codebase never sees the transport and tests can swap in fakes. The pipeline composes the passes through a Result ladder: a Pass 1 failure short-circuits everything downstream for that unit (`lib/sfl/core/pipeline.rb:83`).
-- **Pass 2** — LLM annotation of mood, modality, tenor and attitude, producing the interpersonal payload. The model is set per task through `SFL_TASK_*` variables. Batches are bounded at 40 (`DEFAULT_BATCH_SIZE`, `lib/sfl/llm/engine.rb:53`), and provider-side failures back off and retry (`lib/sfl/llm/engine.rb:36`) instead of filling the run with placeholders. Annotations are model output: requests can be pinned (temperature, seed, `spec/llm/request_pinning_spec.rb:13`), but a re-run is not promised to reproduce them; each run row records the model per task, so which run produced a stored value is answerable in one query.
-- **Store** — Postgres with pgvector holds the clauses, their separated payloads, embeddings and review queues. One database, one place to filter and search; a section's clauses are replaced atomically in one transaction (`lib/sfl/store/pg_clause_store.rb:43`).
-- **Retrieval** — hybrid retrieval (reciprocal-rank fusion over vector and lexical search, plus scalar filters over the stored metadata), followed by context synthesis that only cites clauses that exist.
-- **Analysis** — the analysis engine and its named scorers and trackers — quality and readability scoring, cohesion, speaker profiles, tenor shifts, topics (`lib/sfl/analysis/`) — over conversations, documentation and knowledge bases.
-- **Eval** — Langfuse datasets and a runner that annotates held-out conversations 11–14 (`rakelib/eval.rake:31`), *unseen* by the narrative dataset, on purpose.
+The pipeline separates deterministic parsing from model output with an explicit boundary between Pass 1 and Pass 2 (`Core::Pipeline` in `lib/sfl/core/pipeline.rb` chains them with a `dry-monads` `.bind` ladder; a Pass 1 failure returns `Failure([:pass_one_failed, message])` and stops downstream work for that unit):
 
-## The bet, shown
+- **Pass 1 (deterministic):** A Python spaCy sidecar over NDJSON finds clauses, process types, participants, and circumstances behind a typed port so tests can swap in fakes.
+- **Pass 2 (model output):** `LLM::Engine` (`lib/sfl/llm/engine.rb`) annotates mood, modality, tenor, and attitude using per-task models resolved from `SFL_TASK_*` env vars, the `task_models` table, or defaults. Batches cap at `DEFAULT_BATCH_SIZE = 40`. Provider-side failures retry with backoff via `LLM::Engine#with_retries`. Requests support parameter pinning in `LLM::StructuredClient` (`spec/llm/structured_client_spec.rb`), though re-runs are not promised to be identical; each `runs` row records the effective model per task.
+- **Store:** Postgres with pgvector holds clauses, separated ideational/interpersonal payloads, embeddings, and review queues. `Store::PgClauseStore#replace_section` (`lib/sfl/store/pg_clause_store.rb`) replaces a section's clauses atomically in one transaction.
+- **Retrieval:** `Store::PgHybridRetriever` runs reciprocal-rank fusion over vector and lexical search with scalar SQL filters applied before ordering, limiting, and merge. `Retrieval::ContextSynthesizer#partition_citable` excludes fallback/stub and untrusted clauses before context assembly, and `#map_citations` maps citation numbers back to real clause IDs while dropping out-of-range numbers.
+- **Analysis:** `lib/sfl/analysis/` scores quality, readability, cohesion, speaker profiles, tenor shifts, topics, and disfluency over conversations, documentation, and knowledge bases.
+- **Eval:** Langfuse datasets and `rakelib/eval.rake` run Pass 2 on held-out conversations 11–14.
 
-The thesis above is easier to judge as a picture than as a paragraph. What follows is an illustration — not CLI output, but the shape the code guarantees.
+## Design principles
 
-Take two clauses that differ only in stance — exactly the pair a single embedding would average into one point:
-
-| Clause | Interpersonal payload (illustrative) |
-|---|---|
-| "The migration might be safe." | modality 0.2 — hedging |
-| "The migration is safe." | modality 0.9 — asserting |
-
-A retrieval request that admits only clauses at or above modality 0.8 excludes the hedging clause and keeps the asserting one — before any text reaches the model's context window (`lib/sfl/store/pg_hybrid_retriever.rb:64`, `lib/sfl/retrieval/context_synthesizer.rb:46`). A prompt instruction can only ask a model to prefer assertions; the filter enforces the exclusion. The values here obey the type contract that constrains modality to 0.0–1.0 (`lib/sfl/core/types/modality_weight.rb:11`), and the guarantee is of exclusion, not annotation truth: the filter enforces what Pass 2 recorded, so a mislabeled clause is excluded by its mislabel, not by its stance.
+1. **Defense is structural, not behavioral.** Scalar filters exclude clauses before context assembly (`Store::PgHybridRetriever`, `Retrieval::ContextSynthesizer#synthesize`).
+2. **LLM output is untrusted data, never code.** Unrecognized file shapes trigger `Ingest::LoaderDrafter` (`lib/sfl/ingest/loader_drafter.rb`), which validates candidate loaders through three gates—`CLASS_NAME_PATTERN`, `RubyVM::AbstractSyntaxTree.parse` (parse, never `eval`), and `DeclaredClasses.of` under `SFL::Core::Loaders`—and writes accepted drafts to the quarantine directory `docs/ingest-review/candidates/`, which runtime never loads. Promotion into `lib/` is a manual copy. (Incident `4a53727`—one bad draft placed in `lib/` broke the suite—is why this stays permanent.)
+3. **One bad input never halts the run.** `Ingest::Orchestrator#process` catches per-file errors (`Analysis::Error`, `Core::Loaders::Error`, `Core::Ports::SectionRegistry::ConflictError`, `Store::Error`, `SystemCallError`), records a `draft_failed` review entry, and continues (`spec/ingest/orchestrator_spec.rb`).
+4. **Degradation is truthful.** Out-of-range values are rejected by contract (`Core::Types::ModalityWeight`) and degraded with `annotation_source: "fallback"` (`LLM::Degradation#default_interpersonal`, `lib/sfl/llm/degradation.rb`). Fallback and untrusted clauses are excluded from what retrieval cites.
+5. **Determinism where rules work; models where semantics need them.** Pass 1 is deterministic parsing; Pass 2 is provenance-recorded LLM annotation.
+6. **Citations are checked, not trusted.** `Retrieval::ContextSynthesizer#map_citations` maps model citation numbers to real clause IDs and drops out-of-range numbers.
+7. **Configuration flows one way.** `SFL::Boot` is the only code that reads `ENV`. Other classes receive configuration as injected arguments, and `spec/tui/consolidation_spec.rb` fails on any other `ENV` read under `lib/`, `exe/`, or `rakelib/`.
+8. **Review is human and named.** `TUI::Browse::Commands` (`lib/sfl/tui/browse/commands.rb`) refuses review decisions when `SFL_REVIEWER_NAME` is unset. Annotation review is read-only in the Browse tab.
+9. **Naming is vocabulary.** *Collection*, *document*, *section*, and *clause* keep fixed meanings across code, specs, CLI output, and docs (enforced by convention and review, not by an automated gate).
+10. **Docs are audit, not brochure.** `docs/gem-inventory.md` records what each dependency does—including ones with no active callers—with cited call sites.
 
 ## Setup
 
-Prerequisites: Ruby 4.0.4 (pinned in `.ruby-version`), Bundler, Docker with the compose plugin, and an LLM provider configured in `.env` — Pass 2 and `context` need one, and per-task models resolve through the `SFL_TASK_*` variables.
+> [!NOTE]
+> Portability is not finished yet. Today you run the stack locally with Ruby, Bundler, and Docker Compose. The planned packaging direction is shipping SFL Engine as a single self-contained container (using [`basecamp/once`](https://github.com/basecamp/once) or an equivalent runner).
 
-1. Install gems with `bundle install`.
-2. Start Postgres and Redis with `docker compose up -d` — Postgres carries the entire store; Redis (redis-stack, RedisInsight on 8001) is provisioned by the compose file and no application code consumes it yet.
+Prerequisites: Ruby `4.0.4` (pinned in `.ruby-version`), Bundler, Docker with the compose plugin, and an LLM provider configured in `.env` (Pass 2 and `context` require one; models resolve through `SFL_TASK_*` variables).
+
+1. Install gems:
+   ```sh
+   bundle install
+   ```
+2. Start Postgres (`pgvector/pgvector:0.8.6-pg16`, port `5433`) and Redis (`redis/redis-stack:latest`, port `6380`; RedisInsight on `8001`):
+   ```sh
+   docker compose up -d
+   ```
+   Postgres holds the entire store. Redis is provisioned by `docker-compose.yml`, and no application code in `lib/` consumes it yet.
 3. Copy `.env.example` to `.env` and set the values you need.
-4. Apply migrations with `bundle exec rake db:migrate`. `sfl-tui`, `sfl-analyze ingest` and `--store` runs exit with the current and latest schema versions when this step is missing.
+4. Apply database migrations:
+   ```sh
+   bundle exec rake db:migrate
+   ```
+   If this step is skipped, `sfl-tui`, `sfl-analyze ingest`, and `--store` runs exit after reporting the current and latest schema versions.
 
-`SFL::Boot` loads `.env`. With `SFL_AUTO_START_DOCKER=1` in the shell environment, the `exe/` scripts start the Docker services when they are not running.
+`SFL::Boot` loads `.env`. Setting `SFL_AUTO_START_DOCKER=1` in the shell environment lets `exe/` scripts start the Docker services if they are stopped.
 
-For container-based development, a devcontainer definition — the `mcr.microsoft.com/devcontainers/ruby:2-3.4-trixie` image, RubyMine backend — lives at `docker/.devcontainer/devcontainer.json`. VS Code and JetBrains IDEs look for devcontainer configs under `.devcontainer/` at the repository root (VS Code also reads a root-level `.devcontainer.json`), so open this one explicitly, or move it there to make it discoverable.
+For container-based development, `docker/.devcontainer/devcontainer.json` defines a devcontainer using `mcr.microsoft.com/devcontainers/ruby:2-3.4-trixie` with a RubyMine backend. Because IDEs auto-discover devcontainer configs under `.devcontainer/` (or `.devcontainer.json` at repo root), open this path explicitly if you use it.
 
 ## Test
 
-```
+```sh
 bundle exec rake
 ```
 
-The default task runs RSpec, RuboCop and the Zeitwerk check.
+The default task runs RSpec, RuboCop, and the Zeitwerk autoload check.
 
 Everything below this line is operational reference.
 
@@ -91,176 +139,138 @@ Everything below this line is operational reference.
 
 ## Glossary
 
-These four terms are the engine's fixed vocabulary — the same words in code, specs, CLI output and docs — and each maps to its stored counterpart:
+- **Collection:** a named group of documents.
+- **Document:** one whole item (a paper, a transcript, or one chat conversation).
+- **Section:** a segment of a document (a heading block or one speaker turn), identified by `section_id` (e.g., `notes-3f9a1c2e#turn-3`).
+- **Clause:** what annotation produces from a section. Each clause row carries the `section_id` of its section.
 
-- Collection: a named group of documents.
-- Document: one whole item, such as a paper, a transcript or one chat conversation.
-- Section: a segment of a document, such as a heading block or one speaker turn. Identified by `section_id`, for example `notes-3f9a1c2e#turn-3` (id construction and conflict rules: see Collections, below).
-- Clause: what annotation produces from a section. Each clause row carries the `section_id` of its section.
+## Collections, documents, sections, and runs
 
-## Collections, documents, sections and runs
+Storage nests four records—`collections` → `documents` → `sections` → `clauses`—with a `runs` row tracking every stored write.
 
-Storage is four nested records — collections hold documents, documents hold sections, sections hold clauses — and one `runs` row watches every write; the bullets below give that model in command order.
-
-- `sfl-analyze ingest <path> --collection NAME` stores clauses and records each document and section in collection NAME. The collection is created when it does not exist. Without `--collection`, the name is the basename of `<path>`. `conversation --store` and `documentation --store` take the same option.
-- **Section ids and their stability.** A file loader's prefix before `#` is the basename plus the first 8 hex digits of the SHA-256 of the file path (`Core::Loaders::FileId`), so two files with the same basename get different section ids and re-ingesting a file keeps its ids.
-- **Conflicts, per ingest type.** A section id that is already stored under another document is refused with `SectionRegistry::ConflictError`. In a knowledge-base ingest, `KnowledgeBaseSource` skips only the conflicting unit, prints a warning, and stores the file's other units. In a conversation or documentation ingest, the error stops that file and ingest records it as a `draft_failed` review entry; units stored before the conflict stay stored.
-- **Paths and re-ingest.** `ingest` expands `<path>` to an absolute path, so `notes`, `./notes` and `/abs/notes` give the same document key and section ids, and re-ingesting under any spelling replaces the document's sections and clauses.
-- A file shape no loader recognizes is drafted: the review queue records `loader_drafted` with a candidate loader `.rb` in `docs/ingest-review/candidates/` (a quarantine outside the autoloaded `lib/` tree) and a review doc in `docs/ingest-review/`. Nothing is registered automatically; promoting a draft is a manual review (see the recipe in the draft's review doc). A draft must pass three gates before it is written — class-name pattern, `RubyVM::AbstractSyntaxTree.parse` (parse, never `eval`) and a declared class under `SFL::Core::Loaders`. A gate failure records `draft_failed` and raises; the ingest loop catches it per file and the run continues (`lib/sfl/ingest/orchestrator.rb:96`); the syntax-parse and declared-class gates also leave a `<stem>-invalid.md` evidence doc naming the gate.
-- Collection names are trimmed, keep their case and are unique ignoring case. An empty name is rejected.
-- Tables: `collections`, `documents` (one row per `document_key`), `sections` (one row per `section_id`, nested through `parent_section_id`), `runs`, `reasoning_events` and `interaction_events`.
-- **Unmeasured side-channel events (migration 023).** Chat exports can include chunks that have no SFL grammar to measure—internal reasoning (`reasoning_events`) and non-text or canceled interaction events (`interaction_events`, such as `task_callback` rows with `status: "canceled"`). They live in separate tables with `unmeasured: true` so they never mix into `clauses` or clause metrics, while staying linked to their document via `document_id` (`on_delete: :cascade`, so `db:purge_collection[NAME]` deletes them with the document).
-  - Run with `--store` to persist them. Without `--store`, `CLI.build_engine` leaves `event_repo` and `document_repo` unset and no rows are written.
-  - Re-running a document with `--store` replaces both channels atomically per document rather than appending (`Store::PgEventRepository#replace_for_document`, `lib/sfl/store/pg_event_repository.rb`).
-  - `Analysis::Engine#persist_side_channel_events` skips the write if the run produced no units, if the source does not expose `reasoning_events` or `interaction_events`, or if no `documents` row exists for the first unit's `document_key`.
-  - Repository queries (`reasoning_events_for`, `interaction_events_for`, `canceled_callbacks_for`) return rows ordered by `(parent_turn_number, chunk_index, id)`.
-- Markdown sections nest by heading level (`lib/sfl/core/loaders/heading_tree.rb:17`); canvas sections are always top-level, with no parent (`lib/sfl/core/loaders/canvas_source.rb:63`). A heading is the parent of the sections that follow it until a heading of the same or a higher level. Turn sections have no parent, and their label is the speaker.
-- Each conversation in a chat export file is one document; the export file is its source path.
-- Ingesting a document whose key exists in another collection moves it, with its sections, and logs a `document moved` warning naming both collections. Re-ingesting into the same collection replaces its sections and clauses.
-- Migration 016 puts clauses stored before collections existed into a collection named `legacy`: one document per section id prefix before `#`, one section per section id.
-- `bundle exec rake db:purge_collection[NAME]` deletes a collection with its documents, sections and clauses and prints the counts.
-- `bundle exec rake models:refresh` fills the `models` table from the `ruby_llm` registry and the Ollama and OpenRouter listings. A model missing from its provider's latest listing is marked unavailable; its row is kept. A provider whose listing fails is left unchanged, and the task exits non-zero.
-- Stored runs (`ingest`, and `conversation`/`documentation` with `--store`) write one `runs` row keyed by `SFL_RUN_ID`, with kind, collection, status, total, done, failed, current item, pid and start, heartbeat and finish times. The heartbeat is written every 5 seconds. A running row whose heartbeat is older than 30 seconds is shown as stalled; one whose process no longer exists is shown as dead.
+- `sfl-analyze ingest <path> --collection NAME` creates `NAME` if missing and stores clauses, documents, and sections under it. Without `--collection`, the name defaults to the basename of `<path>`. `conversation --store` and `documentation --store` accept the same flag.
+- **Section ID stability.** `Core::Loaders::FileId` builds the prefix before `#` from the basename plus the first 8 hex digits of the SHA-256 of the file path (`DIGEST_LENGTH = 8`). Two files with the same basename get distinct IDs; re-ingesting a file keeps its IDs.
+- **Conflicts by ingest path.** A `section_id` already stored under another document raises `Core::Ports::SectionRegistry::ConflictError`.
+  - In `Ingest::Orchestrator` and `SFL::CLI`, `ConflictError` stops that file and records a `draft_failed` review entry; units stored before the conflict remain stored.
+  - In `Analysis::KnowledgeBaseSource#compile_artifacts`, a broad `rescue => e` catches any `StandardError`, appends the failure to `skipped`, prints a warning, and continues with the file's remaining units.
+- **Path normalization.** `ingest` expands `<path>` to an absolute path, so `notes`, `./notes`, and `/abs/notes` produce the same `document_key` and `section_id` values.
+- **Unrecognized file shapes.** `Ingest::LoaderDrafter` runs three gates before writing a candidate `.rb` file to `docs/ingest-review/candidates/` and a review doc to `docs/ingest-review/`: G1 checks `CLASS_NAME_PATTERN` (raises directly without writing `-invalid.md`), G2 runs `RubyVM::AbstractSyntaxTree.parse`, and G3 checks `DeclaredClasses.of(ast)` under `SFL::Core::Loaders` (G2 and G3 write `<stem>-invalid.md` on failure). Nothing registers automatically.
+- **Collection names.** Trimmed, case-preserving, unique ignoring case. Empty names are rejected.
+- **Unmeasured side-channel events (migration `023`).** `reasoning_events` and `interaction_events` store chunks with no SFL grammar to measure, forced to `unmeasured: true` and linked to `documents` via `document_id` (`on_delete: :cascade`).
+  - Persist them with `--store`. Without `--store`, `event_repo` and `document_repo` stay unset and no rows are written.
+  - Re-running a document with `--store` replaces both channels atomically per document (`Store::PgEventRepository#replace_for_document`).
+  - `Analysis::Engine#persist_side_channel_events` skips the write if `units` is empty, if the source does not respond to `reasoning_events` or `interaction_events`, or if no `documents` row exists for the first unit's `document_key`.
+  - `reasoning_events_for`, `interaction_events_for`, and `canceled_callbacks_for` return rows ordered by `(parent_turn_number, chunk_index, id)`.
+- **Nesting.** Markdown sections nest by heading level (`Core::Loaders::HeadingTree.nest`). Canvas sections are always level 1 headings with no parent (`Core::Loaders::CanvasSource`). Turn sections have no parent; their label is the speaker.
+- **Moving documents.** Ingesting a `document_key` that exists in another collection moves it with its sections and logs a `document moved` warning naming both collections. Re-ingesting into the same collection replaces its sections and clauses.
+- **Legacy backfill.** Migration `016` places pre-collection clauses into a collection named `legacy` (one document per `section_id` prefix before `#`).
+- **Purging.** `bundle exec rake db:purge_collection[NAME]` (`rakelib/db.rake`) deletes a collection with its documents, sections, clauses, and cascaded side-channel events.
+- **Model catalog.** `bundle exec rake models:refresh` (`rakelib/models.rake`) updates `models` from `ruby_llm`, Ollama, and OpenRouter. Missing models are marked unavailable and kept; if a provider listing fails, that provider's rows stay unchanged and the task exits non-zero.
+- **Run heartbeats.** Stored runs write a `runs` row keyed by `SFL_RUN_ID`. `CLI::PgRunProgressSink` writes heartbeats every `5` seconds (`HEARTBEAT_SECONDS = 5`). `Core::RunState` marks a running row `stalled` after `30` seconds without a heartbeat (`STALL_AFTER_SECONDS = 30`), and `dead` when its PID no longer exists.
 
 ## Chat exports and disfluency
 
-When analyzing Mistral Le Chat exports (`lib/sfl/core/loaders/mistral_export_source.rb`), the loader walks `contentChunks` in order (falling back to flat `content` when `contentChunks` is absent or empty):
+`Core::Loaders::MistralExportSource` (`lib/sfl/core/loaders/mistral_export_source.rb`) walks `contentChunks` in order, falling back to flat `content` when `contentChunks` is absent or empty:
 
-- **Sub-turns.** Each `task_callback` splits into an assistant sub-turn (buffered text plus question) and a user sub-turn emitted only when `status` is submitted. Canceled callbacks and `tool_call`, `inline_tag`, or `compaction` chunks are recorded in `interaction_events` instead of becoming user turns.
-- **Reasoning side channel.** Chunks with `_context.type == "reasoning"` are excluded from measured turn text and recorded in `reasoning_events` so they remain available as unmeasured context without entering clause metrics.
-- **Provenance and ordering.** Sub-turns keep integer `turn_id` values and add `display_turn_id` (for example `18.1`, `18.2`), `parent_msg_id`, `chunk_index`, `turn_origin`, and `timestamp_inherited`. Because sub-turns share their parent's timestamp, order them by chunk order rather than timestamp.
-- **Per-clause mood counts.** Turns record `mood_counts` and speaker profiles record `clause_mood_distribution` alongside turn-level `mood_distribution`, keeping embedded interrogatives and imperatives visible instead of collapsing them to one dominant label.
-- **Cause-neutral disfluency flag** (`lib/sfl/analysis/disfluency_scorer.rb`). Counts filled pauses (`uh`, `um`, `er`, `erm`) and trailing-hyphen word cutoffs (`\b[a-z]+-\s`), flagging `flag: "high"` and `metrics_confidence: "low"` when `markers >= 2` and `rate >= 0.03`. It never mutates tenor or modality scores and never infers dictation or intent; a zero count also does not prove typed input, because upstream post-processors can strip fillers.
+- **Sub-turns.** On each `task_callback`, an assistant sub-turn is emitted whenever the buffered text plus question is non-empty (regardless of status). A user sub-turn is emitted only when `status == "submitted"` and the reply is non-empty. Canceled callbacks and `tool_call`, `inline_tag`, or `compaction` chunks go to `interaction_events`.
+- **Reasoning side channel.** Chunks with `_context.type == "reasoning"` are excluded from measured turn text and stored in `reasoning_events`.
+- **Provenance and ordering.** Sub-turns retain integer `turn_id` values and attach `display_turn_id` (e.g., `18.1`, `18.2`), `parent_msg_id`, `chunk_index`, `turn_origin`, and `timestamp_inherited` in unit metadata. Order sub-turns by chunk order, not timestamp.
+- **Per-clause mood counts.** `Analysis::Engine` computes `mood_counts` per turn (and `clause_mood_distribution` on speaker profiles) alongside `dominant_mood`, preserving embedded interrogatives and imperatives.
+- **Cause-neutral disfluency flag.** `Analysis::DisfluencyScorer` (`lib/sfl/analysis/disfluency_scorer.rb`) counts filled pauses (`/\b(?:uh|um|er|erm)\b/i`) and word cutoffs (`/\b[a-z]+-\s/i` — note the trailing `\s`, so a cutoff at end-of-string is not matched). When `markers >= 2` and `rate >= 0.03`, it sets `flag: "high"` and `metrics_confidence: "low"`. It does not mutate tenor or modality scores and does not infer dictation or intent; a zero count does not prove typed input, because upstream processors can strip fillers.
 
-In Pass 1 (`lib/sfl/core/pass_one/`), `MarkdownStripper` unescapes Markdown punctuation before removing HTML comments and drops triple-backtick fence lines and backticks. `PassOne::Engine` then splits cleaned text on blank-line breaks (`\n{2,}`) and parses each paragraph separately with sequential `sentence_index` values so unpunctuated speaker turns do not merge into one clause.
+In Pass 1 (`lib/sfl/core/pass_one/`), `MarkdownStripper` strips escaped punctuation, HTML comments, code fences, table separators, horizontal rules, heading/blockquote/list prefixes, backticks, and inline formatting. `PassOne::Engine` splits text on `/\n{2,}/`; when `paragraphs.size > 1`, it parses each paragraph separately and reindexes `sentence_index` sequentially from `0` so unpunctuated turns do not merge into one clause.
 
 ## Entry points
 
 | Command | Purpose |
-|---|---|
-| `bundle exec exe/sfl-analyze` | CLI: `conversation`, `documentation`, `knowledge-base`, `ingest`, `context` and `narrate` subcommands |
-| `bundle exec exe/sfl-api` | HTTP API server (default port 3001; a flat routing table over the same Context collaborators the CLI uses — `lib/sfl/api/server.rb`) |
-| `bundle exec exe/sfl-tui` | Terminal UI: browse, review, select and export; search |
+| --- | --- |
+| `bundle exec exe/sfl-analyze` | CLI with `conversation`, `documentation`, `knowledge-base`, `ingest`, `context`, and `narrate` subcommands (`lib/sfl/cli.rb`). |
+| `bundle exec exe/sfl-api` | HTTP API server (`lib/sfl/api/server.rb`), flat 9-route dispatch table, default `0.0.0.0:3001`. |
+| `bundle exec exe/sfl-tui` | Terminal UI (`ratatui_ruby`) for browse, review, select, export, search, runs, and models. |
 
-Run `exe/sfl-analyze --help` for options.
+Run `exe/sfl-analyze --help` for full flags.
 
-`narrate` generates `narrative_report.md` from an already-saved `conversation_analysis.json` without Postgres (it still requires an LLM provider; pass `--disable-tracing` to skip Langfuse):
+`narrate` generates `narrative_report.md` from a saved `conversation_analysis.json` without Postgres (requires an LLM provider; pass `--disable-tracing` to skip Langfuse):
 
-```
+```sh
 bundle exec exe/sfl-analyze narrate <report.json> [--output-dir DIR] [--disable-tracing]
 ```
 
-When `--output-dir` is omitted, `narrative_report.md` is written next to `<report.json>`. The command builds a full-context digest—including unmeasured `interaction_events` and `reasoning_events` when present in the JSON—and exits `1` if generation fails.
+If `--output-dir` is omitted, `narrative_report.md` is written next to `<report.json>`. `Analysis::NarrativeGenerator::Digest.from_json` includes `reasoning_events` and `interaction_events` when present in the JSON. The command exits `1` on failure.
 
 ## Terminal UI
 
-`exe/sfl-tui` is built on `ratatui_ruby`. It has four tabs, switched with `1` to `4`: Browse, Search, Runs and Models.
+`exe/sfl-tui` has four tabs (`1`–`4`): **Browse**, **Search**, **Runs**, and **Models**.
 
-Runs lists the 50 newest runs in the `runs` table (ingest, annotate, export, recompile), newest first, re-read every 2 seconds; stalled and dead runs are marked.
+- **Runs** lists the 50 newest `runs` rows, re-read every 2 seconds, marking stalled and dead runs.
+- **Models** shows each task's effective provider, model, and resolution source (`env`, `db`, or `default`):
+  1. `SFL_TASK_<TASK>_MODEL` (locked row showing the variable name)
+  2. `task_models` table row
+  3. default
+  Press `Enter` on a task to pick a capable model (embedding for `embedding`, chat for others); `Enter` saves to `task_models`; `Esc` returns. Press `r` to refresh `models`. Unavailable assigned models show `! unavailable`.
+- **Browse** displays collections, documents, and nested sections on the left, clauses in the middle, and details on the right.
+  - `↑`/`↓` move, `Tab` toggles tree vs. clause list, `Enter` expands/collapses.
+  - `f` cycles status filter: all, pending review, accepted, rejected.
+  - Content-review items show `[R]`. `A` approves, `R` rejects, `E` edits in `$VISUAL`/`$EDITOR` and recompiles the section (logged as a `recompile` run), `o` opens an image item (`kitten icat` inside kitty, `xdg-open` outside). Decisions fail if `SFL_REVIEWER_NAME` is unset.
+  - Annotation-review items show `[A]` and are read-only in Browse.
+  - `Space` selects the focused row and descendants (`[~]` for partial parent selection), `a` selects the current level, `Esc` clears.
+  - `e` exports selected clauses (`j` JSONL, `m` Markdown) once each to `<collection>-<timestamp>.jsonl|md` under `SFL_EXPORT_DIR` (default `./output/exports`), recorded as an `export` run.
+- **Search** (`/` to type, `Enter` to run) queries stored clauses and displays collection, document, and section per hit.
+- **Ingest launcher** (`i` from any tab): Path, Collection (blank defaults to path basename), and Flags (`--output-dir DIR`, `--disable-tracing`; unknown flags are refused). Inside kitty (`KITTY_WINDOW_ID` set and `KITTY_LISTEN_ON` reachable), ingest opens in a new kitty tab; otherwise it spawns as a detached child logging to `SFL_INGEST_LOG_DIR/ingest-<run id>.log` (default `./output/logs`) and switches to Runs.
 
-Models lists each task with its effective provider and model and the source: `env`, `db` or `default`. A task's model resolves in order:
-
-- the `SFL_TASK_<TASK>_MODEL` variable when set (the row is locked and names the variable)
-- else its `task_models` row
-- else the default
-
-Keys on the Models tab:
-
-- `Enter` on a task lists the models that have the capability the task needs (embedding for `embedding`, chat for the rest); `Enter` on a model saves it to `task_models`; `Esc` goes back.
-- `r` refreshes the `models` table. A task whose assigned model is unavailable is marked `! unavailable`.
-- `q` or Ctrl-C quits. The bottom line lists the keys of the current tab.
-
-Each run row records the effective model per task in its `models` column.
-
-Browse shows collections, documents and nested sections on the left, the focused section's clauses in the middle and detail on the right.
-
-- `↑`/`↓` move, `Tab` switches between the tree and the clause list, `Enter` expands or collapses a row.
-- `f` cycles the status filter: all, pending review, accepted, rejected.
-- A section with a pending content-review item shows `[R]`. Its detail shows the generated text, the reason and the source file. `A` approves, `R` rejects, `E` opens the text in `$VISUAL` or `$EDITOR`, recompiles the section (recorded as a `recompile` run) and records an edit. `o` shows an image item's source file. Inside kitty it is shown with `kitten icat` in an overlay window; press a key to return. Outside kitty it opens with `xdg-open`. Decisions are recorded under `SFL_REVIEWER_NAME`; without it they are refused.
-- A clause with a pending annotation review shows `[A]`, and its detail shows the confidence. Annotation review is read-only here.
-- `Space` selects the focused row and its descendants; a parent with only some descendants selected shows `[~]`. `a` selects every row at the current level, `Esc` clears. The status line shows the selected section and clause counts.
-- `e` asks for a format (`j` JSONL, `m` Markdown) and writes the selected clauses, once each, in document and section order, to `<collection>-<timestamp>.jsonl|md` under `SFL_EXPORT_DIR` (default `./output/exports`). The export is recorded as an `export` run and its path is shown in the status line.
-
-Search (`/` to type, `Enter` to run) uses the stored-clause retrieval and shows each hit's collection, document and section.
-
-`i` opens the ingest launcher over any tab. It has three fields; `Tab` and `Shift-Tab` move between them:
-
-- Path: the file or folder to ingest.
-- Collection: an existing collection, chosen with `↑`/`↓`, or a new name. When it is empty, the collection is the path's base name.
-- Flags: other `ingest` flags, `--output-dir DIR` and `--disable-tracing`. Unknown flags are refused.
-
-`Enter` runs `exe/sfl-analyze ingest PATH --collection NAME [flags]` under a new `SFL_RUN_ID`; `Esc` closes the launcher.
-
-Inside kitty (`KITTY_WINDOW_ID` set and `KITTY_LISTEN_ON` reachable, which needs `allow_remote_control yes` and `listen_on` in `kitty.conf`) the ingest opens in a new kitty tab, where it draws its dashboard, and the tab stays open after it exits.
-
-Outside kitty, or when kitty refuses, the ingest runs as a detached child with its output in `SFL_INGEST_LOG_DIR/ingest-<run id>.log` (default `./output/logs`), and the TUI moves to the Runs tab, where the run appears.
-
-The TUI is a pure update over immutable state — a deliberate design, kept simple on purpose: there is no desktop GUI, and review happens here, in the Browse tab.
+Press `q` or Ctrl-C to quit. The bottom line lists keys for the active tab.
 
 ## Logging
 
-The provenance discipline applied to annotations is applied to the engine's own operation as well: every write is annotated by a run, every run by its models, every decision by a named reviewer.
+All configuration comes from environment variables documented in `.env.example` and read only in `SFL::Boot` (`lib/sfl/boot.rb`):
 
-Logging is configured with environment variables. See `.env.example`.
+- `SFL_LOG_TARGET`: comma-separated list of `stderr`, `journald` (default: `stderr`). Unknown names raise `Boot::Error`. Listing `journald` without `/run/systemd/journal/socket` raises `Boot::Error` with no fallback to stderr.
+- `SFL_LOG_LEVEL`: `debug`, `info`, `warn`, `error`, or `fatal`.
+- `SFL_RUN_ID`: attached to every log line (`run_id=...` on stderr, `SFL_RUN_ID` in journald) and passed to `LLM::Tracing.configure` as `session_id` (`langfuse.session.id`). Generated per process when unset. `rake eval:run_unseen` sets one per item.
+- In a terminal, foreground ingest or annotation runs render a full-screen dashboard (`SFL::Dashboard`). Ctrl-C sets the stop flag; a second Ctrl-C exits immediately.
+- Outside a terminal, the CLI writes `progress turn=N total=M` to stderr after each finished turn regardless of `SFL_LOG_TARGET`.
 
-- `SFL_LOG_TARGET` is a comma-separated list of targets: `stderr`, `journald`. The default is `stderr`.
-- Every log call is written to every listed target.
-- An unknown target name raises `Boot::Error`.
-- If `journald` is listed and `/run/systemd/journal/socket` is missing, startup raises `Boot::Error`. There is no fallback to stderr. In the Docker `app` profile, mount the socket into the container.
-- `SFL_LOG_LEVEL` sets the minimum level: `debug`, `info`, `warn`, `error` or `fatal`.
-- `SFL_RUN_ID` is attached to every log line. It is shown as `run_id=...` on stderr and as the `SFL_RUN_ID` field in journald. When it is unset, a new id is generated per process. `SFL::Boot` also passes it to `LLM::Tracing.configure` as `session_id`, so OpenTelemetry spans carry `langfuse.session.id` unless a span already sets one.
-- `rake eval:run_unseen` sets one run id per item.
-- On a terminal, a foreground ingest or annotation run shows a full-screen dashboard: run id, collection, models per task, elapsed time, ingest and annotation progress, the log, and Ctrl-C for a graceful stop. The final screen stays until a key is pressed.
-- When stdout or stderr is not a terminal, the CLI writes `progress turn=N total=M` to stderr after each finished turn, regardless of `SFL_LOG_TARGET`.
-
-Every line carries a run id because a run is the unit of accountability here: what happened, under which model, in which collection — findable in one query.
-
-Examples:
-
-```
+```sh
 SFL_LOG_TARGET=stderr,journald bundle exec exe/sfl-analyze conversation input.jsonl
 journalctl SFL_RUN_ID=<id>
 ```
 
 ## Eval tasks
 
-Eval runs on unseen conversations deliberately — a held-out set, so the score is evidence rather than rehearsal. This is also where the founding bet from the opening section is waiting to be settled: its promotion condition — the scored stance-filtered-against-prompt-only comparison — will be scored here once that comparison runs; today the runner annotates the held-out set and nothing more. Three tasks build and run it:
-
-- `rake eval:build_narrative_dataset` loads the narrative digests into Langfuse.
-- `rake eval:setup_langfuse` creates score configs and annotation queues.
-- `rake eval:run_unseen` runs Pass 2 on unseen conversations and writes `output/eval/nd-<n>/`.
+- `rake eval:build_narrative_dataset`: loads narrative digests into Langfuse.
+- `rake eval:setup_langfuse`: creates score configs and annotation queues.
+- `rake eval:run_unseen`: runs Pass 2 on held-out conversations 11–14 and writes `output/eval/nd-<n>/`.
 
 ## Directory layout
 
-```
-exe/             executables
-lib/sfl/boot.rb  configuration and wiring (only code that accesses ENV)
-lib/sfl/core/    types, ports, Pass 1, pipeline, loaders
-lib/sfl/llm/     LLM engines, signatures, model configuration
-lib/sfl/store/   Sequel repositories for Postgres and pgvector
+```text
+exe/                executables
+lib/sfl/boot.rb     configuration and wiring (only code that reads ENV)
+lib/sfl/boot/       boot helpers and task model resolution
+lib/sfl/chat/       chat session support
+lib/sfl/cli.rb      sfl-analyze CLI entry module
+lib/sfl/cli/        CLI helpers (progress bars, stop flag, run sink)
+lib/sfl/core/       types, ports, Pass 1, pipeline, loaders
+lib/sfl/dashboard/  full-screen terminal dashboard
+lib/sfl/docker_services.rb  Docker Compose auto-start helper
+lib/sfl/llm/        LLM engines, signatures, structured client
+lib/sfl/store/      Sequel repositories for Postgres and pgvector
 lib/sfl/retrieval/  context synthesis
-lib/sfl/analysis/   analysis engines and sources
-lib/sfl/ingest/  ingest orchestration, deterministic rules, loader drafting
+lib/sfl/analysis/   analysis engines, scorers, narrative generator
+lib/sfl/ingest/     ingest orchestration, rules, loader drafter
 lib/sfl/formatters/ output formatters
-lib/sfl/eval/    Langfuse client and eval runner
-lib/sfl/api/     HTTP API
-lib/sfl/cli/     CLI helpers (progress bars, stop flag)
-lib/sfl/tui/     terminal UI (ratatui_ruby)
-lib/sfl/export/  JSONL and Markdown export of selected clauses
-rakelib/         rake tasks
-spec/            RSpec specs
-docker/          Dockerfile and database init script
+lib/sfl/eval/       Langfuse client and eval runner
+lib/sfl/api/        HTTP API
+lib/sfl/tui/        terminal UI (ratatui_ruby)
+lib/sfl/export/     JSONL and Markdown export of selected clauses
+rakelib/            rake tasks
+spec/               RSpec specs
+docker/             Dockerfile, devcontainer, and DB init script
 ```
 
 ## Where to go from here
 
-With the engine installed and the suite green, three next steps:
-
-- Run `rake eval:run_unseen` — the founding bet's promotion condition will be scored there once the stance-filtered-against-prompt-only comparison runs.
-- Read `goals/` — feature goals, fact lists, and per-goal `decisions.md` rationale files.
-- Walk `features/qa-procedure.md` — the manual QA procedure that verifies the Gherkin acceptance scenarios in `features/`.
-
-The README carries the summary; the design record lives where it can be checked:
-
-- `docs/ingest-review/` — the loader-draft review trail: each draft's provenance, gates and supersession record.
-- `docs/gem-inventory.md` — the dependency audit.
+- `goals/` — feature goals, fact lists, and per-goal `decisions.md` files.
+- `features/qa-procedure.md` — manual QA procedure covering the Gherkin scenarios in `features/`.
+- `docs/ingest-review/` — loader-draft provenance, gate outcomes, and supersession trail.
+- `docs/gem-inventory.md` — dependency audit.
