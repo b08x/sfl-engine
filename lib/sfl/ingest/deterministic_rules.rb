@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "csv"
+
 module SFL
   module Ingest
     # Free/instant fast-path classification: the extension- and JSON-key-
@@ -38,6 +40,14 @@ module SFL
         ".pdf" => "vault_pdf",
       }.freeze
 
+      CSV_HEADER_SIGNATURES = {
+        Core::Loaders::DialpadTranscriptSource::REQUIRED_HEADERS => {
+          format: "dialpad_transcript",
+          mode: "conversation",
+          source_type: "dialpad_transcript",
+        }.freeze,
+      }.freeze
+
       # @param path [String]
       # @return [Hash{format:, mode:, source_type:}, nil] nil = no deterministic match,
       #   caller should fall through to Core::Ports::Classifier
@@ -66,6 +76,7 @@ module SFL
         return classify_kb_extension(ext) if Analysis::KnowledgeBaseSource::TEXT_EXTENSIONS.include?(ext)
         return classify_image(ext) if Core::Loaders::ImageSource::SUPPORTED_EXTENSIONS.include?(ext)
         return classify_json_export(path) if ext == ".json"
+        return classify_csv(path) if ext == ".csv"
 
         nil
       end
@@ -123,6 +134,22 @@ module SFL
         end
       rescue Core::Loaders::Error
         nil # malformed/unparseable JSON is not a deterministic match — fall through to the classifier
+      end
+
+      # Sniffs only the first CSV record (BOM-aware UTF-8) against
+      # CSV_HEADER_SIGNATURES so arbitrarily named transcript CSVs route
+      # deterministically without broadening the .csv extension itself.
+      module_function def classify_csv(path)
+        headers = File.open(path, "r:bom|utf-8") { |io| ::CSV.new(io).shift }
+        return nil unless headers
+
+        present = headers.compact
+        _required, classification = CSV_HEADER_SIGNATURES.find do |required, _|
+          (required - present).empty?
+        end
+        classification&.dup
+      rescue ::CSV::MalformedCSVError, EncodingError, SystemCallError
+        nil
       end
     end
   end

@@ -158,9 +158,73 @@ RSpec.describe SFL::Ingest::DeterministicRules do
       end
     end
 
-    it "returns nil for an ordinary export.csv, so no broad .csv rule is added" do
+    it "matches an arbitrarily named export.csv with time,name,content headers as dialpad_transcript" do
       Dir.mktmpdir do |dir|
         path = write(dir, "export.csv", "time,name,content\n")
+
+        result = described_class.classify(path)
+
+        expect(result).to eq(format: "dialpad_transcript", mode: "conversation", source_type: "dialpad_transcript")
+      end
+    end
+
+    it "matches a UTF-8 BOM-prefixed dialpad transcript CSV header" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "call_recording.csv", "\xEF\xBB\xBFtime,name,content\n")
+
+        result = described_class.classify(path)
+
+        expect(result).to eq(format: "dialpad_transcript", mode: "conversation", source_type: "dialpad_transcript")
+      end
+    end
+
+    it "matches a quoted CRLF dialpad transcript CSV header" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "call_recording.csv", "\"time\",\"name\",\"content\"\r\n")
+
+        result = described_class.classify(path)
+
+        expect(result).to eq(format: "dialpad_transcript", mode: "conversation", source_type: "dialpad_transcript")
+      end
+    end
+
+    it "matches a dialpad transcript CSV header with extra columns" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "call_recording.csv", "id,time,name,content,channel\n")
+
+        result = described_class.classify(path)
+
+        expect(result).to eq(format: "dialpad_transcript", mode: "conversation", source_type: "dialpad_transcript")
+      end
+    end
+
+    it "returns nil for a .csv file missing a required dialpad header" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "export.csv", "time,name\n")
+
+        expect(described_class.classify(path)).to be_nil
+      end
+    end
+
+    it "returns nil for a .csv file with differently cased headers" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "export.csv", "Time,Name,Content\n")
+
+        expect(described_class.classify(path)).to be_nil
+      end
+    end
+
+    it "returns nil for an empty .csv file" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "empty.csv", "")
+
+        expect(described_class.classify(path)).to be_nil
+      end
+    end
+
+    it "returns nil, not a raised error, for malformed .csv" do
+      Dir.mktmpdir do |dir|
+        path = write(dir, "broken.csv", "\"unclosed,name,content\n")
 
         expect(described_class.classify(path)).to be_nil
       end
