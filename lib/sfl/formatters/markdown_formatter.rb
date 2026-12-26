@@ -96,15 +96,28 @@ module SFL
         chunk_artifacts = clauses.count { |c| c.interpersonal.annotation_source == "chunk_artifact" }
         return [] if defaulted.zero? && chunk_artifacts.zero?
 
-        [data_quality_header, *data_quality_body_lines(defaulted, chunk_artifacts, clauses.size)].compact
+        fallback_summary = FallbackSummary.from_clauses(clauses)
+        [
+          data_quality_header,
+          *data_quality_body_lines(defaulted, chunk_artifacts, clauses.size, fallback_summary),
+        ].compact
       end
 
-      private def data_quality_body_lines(defaulted, chunk_artifacts, total)
+      private def data_quality_body_lines(defaulted, chunk_artifacts, total, fallback_summary)
         [
           (data_quality_defaulted_line(defaulted, total) if defaulted.positive?),
           ("**#{chunk_artifacts} chunk-boundary artifacts excluded.**" if chunk_artifacts.positive?),
           (data_quality_all_defaulted_note if defaulted == total),
+          (data_quality_fallback_causes_block(fallback_summary) unless fallback_summary.empty?),
         ]
+      end
+
+      private def data_quality_fallback_causes_block(fallback_summary)
+        bullets = fallback_summary.map do |entry|
+          label = (entry[:count] == 1) ? "clause" : "clauses"
+          "- (#{entry[:count]} #{label}) #{entry[:reason]}"
+        end
+        ["**Fallback causes:**", *bullets].join("\n")
       end
 
       private def data_quality_header

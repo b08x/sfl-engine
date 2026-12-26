@@ -8,7 +8,7 @@ module SFL
     # Tabs are modules answering one protocol (see Browse). Adding a tab is
     # adding a module to TABS.
     module Program
-      TABS = [Browse, Search, Runs, Models].freeze
+      TABS = [Browse, Search, Runs].freeze
       QUIT_KEYS = %w[ctrl_c q].freeze
       TAB_KEYS = TABS.each_index.to_h { |index| [(index + 1).to_s, index] }.freeze
       LAUNCH_KEY = "i"

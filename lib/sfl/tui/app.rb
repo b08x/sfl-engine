@@ -56,7 +56,7 @@ module SFL
           reviewer: settings.reviewer,
           logger:,
           run_id: -> { SecureRandom.uuid },
-          **model_services(boot, logger),
+          model_resolver: boot.model_resolver,
           **launch_services(boot, settings, logger)
         )
       end
@@ -69,16 +69,6 @@ module SFL
           run_models: boot.llm_config&.header,
           terminal_host:,
           spawner: Launcher::DetachedChild.new(log_dir: settings.ingest_log_dir, cwd: Launcher::ROOT),
-        }
-      end
-
-      # @return [Hash] the Models tab's store, resolver and refresher
-      def model_services(boot, logger, catalogs: Boot.model_catalogs(load_dotenv: false))
-        model_store = Store::PgModelRepository.new(boot.db)
-        {
-          model_store:,
-          model_resolver: boot.model_resolver || Boot::TaskModelResolver.new(env: {}, store: model_store),
-          model_refresher: LLM::ModelRefresher.new(catalogs:, store: model_store, logger:),
         }
       end
 

@@ -86,5 +86,43 @@ RSpec.describe SFL::Formatters::JSONFormatter do
       expect(doc_parsed).to have_key(:heading_profiles)
       expect(doc_parsed).not_to have_key(:speaker_profiles)
     end
+
+    it "emits top-level fallback_errors deduplicated from fallback clauses" do
+      expect(parsed[:fallback_errors]).to eq([
+        { reason: "Pass 2 annotation unavailable — defaults applied", count: 1 },
+      ])
+    end
+
+    it "emits empty fallback_errors when no fallback clauses exist" do
+      no_fallback_turn = build_turn(
+        turn_id: 1, speaker: "Alice", clauses: [traced_clause],
+        timestamp: Time.new(2024, 1, 1, 12, 0, 0)
+      )
+      no_fallback_result = build_analysis_result(
+        metadata:, turns: [no_fallback_turn], speaker_profiles: { "Alice" => build_speaker_profile },
+        key_moments: [build_key_moment]
+      )
+      no_fallback_parsed = JSON.parse(described_class.new(no_fallback_result).render, symbolize_names: true)
+
+      expect(no_fallback_parsed[:fallback_errors]).to eq([])
+    end
+
+    it "preserves metadata key order and annotation_coverage unchanged" do
+      expect(parsed[:metadata].keys).to eq(%i[conversation_id turn_count speakers annotation_coverage])
+      expect(parsed[:metadata][:annotation_coverage]).to eq(
+        total_clauses: 2,
+        llm: 1,
+        human: 0,
+        fallback: 1,
+        stub: 0,
+        defaulted_pct: 50.0
+      )
+    end
+
+    it "retains only id, annotation_source, and reasoning_trace on turns[].clauses[]" do
+      parsed[:turns].first[:clauses].each do |clause_json|
+        expect(clause_json.keys).to contain_exactly(:id, :annotation_source, :reasoning_trace)
+      end
+    end
   end
 end

@@ -13,8 +13,29 @@ RSpec.describe SFL::Boot, ".logger" do
     allow(File).to receive(:socket?).with(socket).and_return(true)
   end
 
-  it "defaults to a stderr logger at INFO" do
-    expect(described_class.logger(env: {}, **opts)).to be_a(SFL::Core::Ports::StderrLogger)
+  it "defaults to stderr and journald when SFL_LOG_TARGET is unset and the socket exists" do
+    logger = described_class.logger(env: {}, **opts)
+
+    expect(described_class.resolve_log_targets({}, journald_socket: socket)).to eq(%w[stderr journald])
+    expect(logger).to be_a(SFL::Core::Ports::MultiLogger)
+    expect(Journald::Logger).to have_received(:new).with("sfl-engine", Journald::LOG_INFO, sfl_run_id: kind_of(String))
+  end
+
+  it "falls back silently to stderr when SFL_LOG_TARGET is unset and the socket is missing" do
+    missing = "/nonexistent/journal/socket"
+
+    expect(described_class.resolve_log_targets({}, journald_socket: missing)).to eq(%w[stderr])
+    expect(described_class.logger(env: {}, load_dotenv: false, journald_socket: missing))
+      .to be_a(SFL::Core::Ports::StderrLogger)
+    expect(Journald::Logger).not_to have_received(:new)
+  end
+
+  it "uses stderr only when SFL_LOG_TARGET=stderr even when the socket exists" do
+    logger = described_class.logger(env: { "SFL_LOG_TARGET" => "stderr" }, **opts)
+
+    expect(logger).to be_a(SFL::Core::Ports::StderrLogger)
+    expect(Journald::Logger).not_to have_received(:new)
+    expect { logger.info("only stderr") }.to output(/\[INFO\] only stderr run_id=/).to_stderr_from_any_process
   end
 
   it "builds a journald logger for SFL_LOG_TARGET=journald" do
@@ -42,7 +63,7 @@ RSpec.describe SFL::Boot, ".logger" do
     let(:screen) { -> (level) { SFL::Dashboard::RingLogger.new(board, level:) } }
 
     it "replaces the stderr target with the screen log at the configured level" do
-      logger = described_class.logger(env: { "SFL_LOG_LEVEL" => "warn" }, screen:, **opts)
+      logger = described_class.logger(env: { "SFL_LOG_TARGET" => "stderr", "SFL_LOG_LEVEL" => "warn" }, screen:, **opts)
       logger.info("hidden")
       logger.warn("shown")
 

@@ -7,7 +7,7 @@ module SFL
     module View
       extend self
 
-      HEADER_ROWS = 4
+      MIN_HEADER_ROWS = 4
       PANEL_ROWS = 9
       HINT_RUNNING = "Ctrl-C stop gracefully after the current item"
       HINT_STOPPING = "stopping after the current item · Ctrl-C again to quit now"
@@ -16,13 +16,9 @@ module SFL
       # @param frame [RatatuiRuby::Frame]
       # @param tui [RatatuiRuby::TUI]
       def render(state, frame, tui)
-        header, panels, events, hint = tui.layout_split(frame.area, direction: :vertical,
-          constraints: [
-            tui.constraint_length(HEADER_ROWS),
-            tui.constraint_length(PANEL_ROWS),
-            tui.constraint_fill(1),
-            tui.constraint_length(1),
-])
+        header_height = header_rows(state, frame.area.width).clamp(MIN_HEADER_ROWS, [frame.area.height / 3, MIN_HEADER_ROWS].max)
+        constraints = [tui.constraint_length(header_height), tui.constraint_length(PANEL_ROWS), tui.constraint_fill(1), tui.constraint_length(1)]
+        header, panels, events, hint = tui.layout_split(frame.area, direction: :vertical, constraints:)
         ingest, annotation = tui.layout_split(panels, direction: :horizontal,
           constraints: [tui.constraint_percentage(50), tui.constraint_percentage(50)])
         frame.render_widget(tui.paragraph(text: header_lines(state), wrap: true, block: tui.block(title: title(state), borders: [:all])),
@@ -34,6 +30,14 @@ module SFL
       end
 
       def title(state) = "sfl #{state.kind} · #{state.outcome || (state.stopping ? 'stopping' : 'running')}"
+
+      # @param width [Integer] total header block width including borders
+      # @return [Integer] rows needed for wrapped header lines plus borders (at least MIN_HEADER_ROWS)
+      def header_rows(state, width)
+        inner_width = [width - 2, 1].max
+        wrapped = header_lines(state).sum { |line| wrapped_row_count(line, inner_width) }
+        [wrapped + 2, MIN_HEADER_ROWS].max
+      end
 
       # @return [Array<String>] run id, collection, elapsed time and models
       def header_lines(state)
@@ -112,6 +116,17 @@ module SFL
       private def log_panel(state, area, tui)
         visible = [area.height - 2, 0].max
         tui.paragraph(text: state.log.last(visible), block: tui.block(title: "Log", borders: [:all]))
+      end
+
+      private def wrapped_row_count(line, inner_width)
+        return 1 if line.empty?
+
+        line.split(/\s+/).reduce([1, 0]) do |(rows, col), word|
+          next [rows, col + 1 + word.length] if col.positive? && col + 1 + word.length <= inner_width
+
+          extra, rem = (word.length - 1).divmod(inner_width)
+          [rows + (col.positive? ? 1 : 0) + extra, rem + 1]
+        end.first
       end
     end
   end

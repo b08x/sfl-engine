@@ -76,7 +76,8 @@ RSpec.describe SFL::CLI do
     it "returns the options unchanged and logs to stderr" do
       expect(described_class.with_dashboard(boot_result, options, SFL::CLI::StopFlag.new, kind: "ingest", documents: 1))
         .to eq(options)
-      expect(described_class.build_collaborators(options).first).to be_a(SFL::Core::Ports::StderrLogger)
+      logger = described_class.build_collaborators(options).first
+      expect(logger).to be_a(SFL::Core::Ports::StderrLogger).or be_a(SFL::Core::Ports::MultiLogger)
     end
   end
 

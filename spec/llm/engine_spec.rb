@@ -265,7 +265,9 @@ RSpec.describe SFL::LLM::Engine do
         expect(batch_clause_annotator).to have_received(:call).exactly(SFL::LLM::Engine::MAX_ATTEMPTS).times
         expect(sleeps.size).to eq(SFL::LLM::Engine::MAX_ATTEMPTS - 1)
         expect(results[0].interpersonal.annotation_source).to eq("fallback")
-        expect(results[0].interpersonal.reasoning).to include("Timeout::Error", "annotate_batch exceeded 60s")
+        expect(results[0].interpersonal.reasoning).to include(
+          "after 3 attempt(s)", "Timeout::Error", "annotate_batch exceeded 60s"
+        )
       end
 
       it "fails fast on a non-retryable 400 instead of spending three provider calls on it" do
@@ -273,10 +275,12 @@ RSpec.describe SFL::LLM::Engine do
         allow(batch_clause_annotator).to receive(:call)
           .and_raise(StandardError, "OpenAI adapter error: {status: 400, message: unknown model}")
 
-        engine_with(batch_clause_annotator).annotate_batch([[clause, ideational]])
+        results = engine_with(batch_clause_annotator).annotate_batch([[clause, ideational]])
 
         expect(batch_clause_annotator).to have_received(:call).once
         expect(sleeps).to be_empty
+        expect(results[0].interpersonal.reasoning).to include("after 1 attempt(s)")
+        expect(results[0].interpersonal.reasoning).not_to include("after 3 attempt(s)")
       end
 
       it "logs a total batch failure at ERROR with its coverage — never silently, never at WARN" do
@@ -348,6 +352,7 @@ RSpec.describe SFL::LLM::Engine do
         expect(sleeps).to eq([2.0, 4.0, 8.0, 16.0])
         expect(batch_clause_annotator).to have_received(:call).exactly(5).times
         expect(results[0].interpersonal.annotation_source).to eq("fallback")
+        expect(results[0].interpersonal.reasoning).to include("after 5 attempt(s)")
       end
 
       it "adds the injected jitter to the computed delay" do
@@ -806,6 +811,135 @@ RSpec.describe SFL::LLM::Engine do
           "pass_two batch finished",
           hash_including(bisected_chunks: 0, bisection_requests: 0, missing_after_bisection: 4)
         )
+      end
+
+      it "preserves the winning error paired with its own attempt count across bisected sub-batches" do
+        annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+        allow(annotator).to receive(:call) do |contexts, **_kwargs|
+          case contexts.map { |c| c[:text] }
+          when %w[t0 t1] then []
+          when %w[t0] then raise StandardError, "OpenAI adapter error: {status: 429, message: left limited}"
+          when %w[t1] then raise StandardError, "OpenAI adapter error: {status: 400, message: right bad}"
+          end
+        end
+
+        engine = described_class.new(clause_annotator: double, batch_clause_annotator: annotator,
+          logger:, batch_size: 2, sleeper: -> (_) {}, jitter: -> (_) { 0 })
+        results = engine.annotate_batch(pairs_of(2))
+
+        expect(results.map { |r| r.interpersonal.annotation_source }).to all(eq("fallback"))
+        expect(results.first.interpersonal.reasoning).to include("after 5 attempt(s)", "left limited")
+        expect(results.first.interpersonal.reasoning).not_to include("after 1 attempt(s)")
+      end
+    end
+
+    describe "fatal non-retryable errors" do
+      let(:logger) { instance_spy(SFL::Core::Ports::JournaldLogger) }
+      let(:sleeps) { [] }
+      let(:sleeper) { -> (seconds) { sleeps << seconds } }
+      let(:http_error_class) do
+        Class.new(StandardError) do
+          attr_reader :status
+
+          def initialize(status:, message: "Provider returned error")
+            super(message)
+            @status = status
+          end
+        end
+      end
+
+      def pairs_of(count)
+        Array.new(count) { |i| [clause.new(id: "c-#{i}", text: "t#{i}"), ideational] }
+      end
+
+      def engine_for(annotator)
+        described_class.new(
+          clause_annotator: double,
+          batch_clause_annotator: annotator,
+          logger:,
+          sleeper:,
+          batch_size: 2,
+          max_concurrency: 1,
+          jitter: -> (_) { 0 }
+        )
+      end
+
+      [401, 403, 404].each do |status|
+        it "aborts immediately on HTTP #{status}, logs error, and skips subsequent chunks" do
+          error = http_error_class.new(status:, message: "HTTP #{status} failure")
+          annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+          allow(annotator).to receive(:call).and_raise(error)
+
+          expect { engine_for(annotator).annotate_batch(pairs_of(4)) }.to raise_error(error)
+
+          expect(annotator).to have_received(:call).once
+          expect(sleeps).to be_empty
+          expect(logger).to have_received(:error).with(
+            "pass_two fatal non-retryable error; aborting",
+            error_class: http_error_class,
+            status:,
+            error_message: "HTTP #{status} failure",
+            attempts: 1
+          )
+        end
+      end
+
+      it "aborts immediately on Invalid model message without invoking subsequent chunks" do
+        error = StandardError.new("Invalid model: minimax/minimax-m4")
+        annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+        allow(annotator).to receive(:call).and_raise(error)
+
+        expect { engine_for(annotator).annotate_batch(pairs_of(4)) }.to raise_error(error)
+
+        expect(annotator).to have_received(:call).once
+        expect(sleeps).to be_empty
+        expect(logger).to have_received(:error).with(
+          "pass_two fatal non-retryable error; aborting",
+          error_class: StandardError,
+          status: nil,
+          error_message: "Invalid model: minimax/minimax-m4",
+          attempts: 1
+        )
+      end
+
+      it "aborts immediately on StructuredClient::ConfigurationError without invoking subsequent chunks" do
+        error = SFL::LLM::StructuredClient::ConfigurationError.new("missing API key")
+        annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+        allow(annotator).to receive(:call).and_raise(error)
+
+        expect { engine_for(annotator).annotate_batch(pairs_of(4)) }
+          .to raise_error(SFL::LLM::StructuredClient::ConfigurationError, "missing API key")
+
+        expect(annotator).to have_received(:call).once
+        expect(sleeps).to be_empty
+        expect(logger).to have_received(:error).with(
+          "pass_two fatal non-retryable error; aborting",
+          error_class: SFL::LLM::StructuredClient::ConfigurationError,
+          status: nil,
+          error_message: "missing API key",
+          attempts: 1
+        )
+      end
+
+      {
+        "HTTP 400" => { error: -> (klass) { klass.new(status: 400, message: "bad request") }, attempts: 1 },
+        "HTTP 500" => { error: -> (klass) { klass.new(status: 500, message: "server error") }, attempts: 3 },
+        "HTTP 429" => { error: -> (klass) { klass.new(status: 429, message: "rate limited") }, attempts: 5 },
+        "Timeout::Error" => { error: -> (_klass) { Timeout::Error.new("timed out") }, attempts: 3 },
+      }.each do |label, spec|
+        it "continues falling back with truthful attempt counts on #{label}" do
+          annotator = instance_double(SFL::LLM::Annotators::BatchClauseAnnotator)
+          allow(annotator).to receive(:call).and_raise(spec[:error].call(http_error_class))
+
+          results = engine_for(annotator).annotate_batch(pairs_of(2))
+
+          expect(annotator).to have_received(:call).exactly(spec[:attempts]).times
+          expect(results.map { |r| r.interpersonal.annotation_source }).to all(eq("fallback"))
+          expect(results.first.interpersonal.reasoning).to include("after #{spec[:attempts]} attempt(s)")
+          expect(logger).not_to have_received(:error).with(
+            "pass_two fatal non-retryable error; aborting", any_args
+          )
+        end
       end
     end
   end

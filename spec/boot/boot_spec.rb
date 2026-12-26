@@ -3,24 +3,48 @@
 require "spec_helper"
 require "ruby_llm"
 require "stringio"
+require "tempfile"
 
 RSpec.describe SFL::Boot do
+  let(:base_tasks) do
+    {
+      "pass_two_annotation" => { "provider" => "openrouter", "model" => "openrouter/gemini-pro" },
+      "pass_two_grouped_annotation" => { "provider" => "openrouter", "model" => "openrouter/gemini-pro" },
+      "embedding" => { "provider" => "ollama", "model" => "embeddinggemma:latest" },
+    }
+  end
+  let(:default_models_yaml) { YAML.dump("tasks" => base_tasks) }
   let(:base_env) do
     {
       "DATABASE_URL" => "postgresql:///irrelevant-for-these-examples",
       "OPENROUTER_API_KEY" => "or-key",
-      "SFL_TASK_PASS_TWO_ANNOTATION_MODEL" => "openrouter/gemini-pro",
-      "SFL_TASK_PASS_TWO_BATCH_ANNOTATION_MODEL" => "openrouter/gemini-pro",
       "EMBEDDING_MODEL" => "embeddinggemma:latest",
     }
   end
 
-  # Every example here passes require_db: false, load_dotenv: false, require_tracing: false
-  # unless a spec is specifically exercising that concern — this is the unit-level slice the
-  # task calls for ("ENV-parsing/Config-building logic ... unit-tested without touching
-  # Postgres"); DB connection itself is covered separately below against a real Postgres, the
-  # same opt-in pattern spec/support/store_test_db.rb already establishes for spec/store.
-  def boot(env:, **overrides)
+  def models_yaml_with(overrides) = YAML.dump("tasks" => base_tasks.merge(overrides))
+
+  def with_models_yaml(content)
+    Tempfile.create(["models", ".yml"]) do |file|
+      file.write(content)
+      file.flush
+      yield file.path
+    end
+  end
+
+  def boot(env:, models_yaml: default_models_yaml, **overrides)
+    if models_yaml && !env.key?("SFL_MODELS_CONFIG")
+      with_models_yaml(models_yaml) do |path|
+        return described_class.call(
+          env: env.merge("SFL_MODELS_CONFIG" => path),
+          load_dotenv: false,
+          require_db: false,
+          require_tracing: false,
+          **overrides
+        )
+      end
+    end
+
     described_class.call(
       env:, load_dotenv: false, require_db: false, require_tracing: false,
       **overrides
@@ -45,21 +69,76 @@ RSpec.describe SFL::Boot do
     end
   end
 
+  describe "models YAML configuration (SFL_MODELS_CONFIG and default config/models.yml)" do
+    it "loads the default config/models.yml when SFL_MODELS_CONFIG is unset" do
+      result = described_class.call(env: base_env, load_dotenv: false, require_db: false, require_tracing: false)
+
+      expect(result.llm_config.for(:pass_two_annotation).source).to eq(:config)
+      expect(result.llm_config.for(:embedding).provider).to eq(:ollama)
+    end
+
+    it "loads an explicit YAML config via SFL_MODELS_CONFIG" do
+      yaml = models_yaml_with(
+        "pass_two_annotation" => {
+          "provider" => "openrouter",
+          "model" => "custom/model",
+          "params" => { "temperature" => 0.3, "seed" => 42, "max_tokens" => 2048, "reasoning_effort" => "low" },
+        },
+        "embedding" => { "provider" => "ollama", "model" => "nomic-embed-text" }
+      )
+      result = boot(env: base_env, models_yaml: yaml)
+
+      expect(result.llm_config.for(:pass_two_annotation)).to have_attributes(
+        provider: :openrouter, model: "custom/model", source: :config, env_var: nil,
+        params: { temperature: 0.3, seed: 42, max_tokens: 2048, reasoning_effort: "low" }
+      )
+      expect(result.llm_config.for(:embedding)).to have_attributes(
+        provider: :ollama, model: "nomic-embed-text", source: :config
+      )
+    end
+
+    it "raises Boot::Error when explicit SFL_MODELS_CONFIG does not exist" do
+      env = base_env.merge("SFL_MODELS_CONFIG" => "/nonexistent/path/models.yml")
+
+      expect { boot(env:, models_yaml: nil) }
+        .to raise_error(SFL::Boot::Error, /models config file not found/)
+    end
+
+    it "raises Boot::Error on malformed YAML" do
+      expect { boot(env: base_env, models_yaml: "tasks:\n  pass_two_annotation: [unclosed") }
+        .to raise_error(SFL::Boot::Error, /cannot load models config/)
+    end
+
+    it "raises Boot::Error when the YAML root is not a Hash" do
+      expect { boot(env: base_env, models_yaml: "- not\n- a\n- hash\n") }
+        .to raise_error(SFL::Boot::Error, /must be a YAML mapping at the root/)
+    end
+
+    it "treats an absent default config/models.yml as empty config" do
+      allow(File).to receive(:exist?).and_call_original
+      allow(File).to receive(:exist?).with(SFL::Boot::DEFAULT_MODELS_CONFIG_PATH).and_return(false)
+
+      expect(described_class.load_models_config({})).to eq({})
+    end
+  end
+
   describe "per-task LLM config (require_llm: true, the default)" do
     it "defaults context_synthesis to whatever pass_two_annotation resolved to" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_MODEL" => "openrouter/some-model",
-        "SFL_TASK_PASS_TWO_ANNOTATION_PROVIDER" => "openrouter")
+      yaml = models_yaml_with("pass_two_annotation" => { "provider" => "openrouter", "model" => "some-model" })
 
-      result = boot(env:)
+      result = boot(env: base_env, models_yaml: yaml)
 
-      expect(result.llm_config.for(:context_synthesis).model).to eq("openrouter/some-model")
+      expect(result.llm_config.for(:context_synthesis).model).to eq("some-model")
       expect(result.llm_config.for(:context_synthesis).provider).to eq(:openrouter)
+      expect(result.llm_config.for(:context_synthesis).source).to eq(:default)
     end
 
     it "gives narrative_generation its own task, defaulting to context_synthesis when unconfigured" do
-      result = boot(env: base_env.merge("SFL_TASK_CONTEXT_SYNTHESIS_MODEL" => "openrouter/synth-model"))
+      yaml = models_yaml_with("context_synthesis" => { "provider" => "openrouter", "model" => "synth-model" })
 
-      expect(result.llm_config.for(:narrative_generation).model).to eq("openrouter/synth-model")
+      result = boot(env: base_env, models_yaml: yaml)
+
+      expect(result.llm_config.for(:narrative_generation).model).to eq("synth-model")
     end
 
     it "selects the narrative variant from SFL_NARRATIVE_VARIANT, defaulting to v1 (fact 9)" do
@@ -77,81 +156,16 @@ RSpec.describe SFL::Boot do
       expect(boot(env: base_env).instrumenter).to be_nil
     end
 
-    it "lets SFL_TASK_NARRATIVE_GENERATION_* override the narrator without touching context_synthesis" do
-      env = base_env.merge(
-        "SFL_TASK_CONTEXT_SYNTHESIS_MODEL" => "openrouter/synth-model",
-        "SFL_TASK_NARRATIVE_GENERATION_MODEL" => "openrouter/narrator-model"
+    it "lets narrative_generation override the narrator without touching context_synthesis" do
+      yaml = models_yaml_with(
+        "context_synthesis" => { "provider" => "openrouter", "model" => "synth-model" },
+        "narrative_generation" => { "provider" => "openrouter", "model" => "narrator-model" }
       )
 
-      result = boot(env:)
+      result = boot(env: base_env, models_yaml: yaml)
 
-      expect(result.llm_config.for(:narrative_generation).model).to eq("openrouter/narrator-model")
-      expect(result.llm_config.for(:context_synthesis).model).to eq("openrouter/synth-model")
-    end
-
-    it "lets SFL_TASK_CONTEXT_SYNTHESIS_* override the context_synthesis default" do
-      env = base_env.merge("SFL_TASK_CONTEXT_SYNTHESIS_MODEL" => "openrouter/different-model",
-        "ANTHROPIC_API_KEY" => "anthropic-key")
-
-      result = boot(env:)
-
-      expect(result.llm_config.for(:context_synthesis).model).to eq("openrouter/different-model")
-    end
-
-    it "prefers SFL_TASK_EMBEDDING_MODEL over EMBEDDING_MODEL" do
-      env = base_env.merge("EMBEDDING_MODEL" => "legacy-var-model", "SFL_TASK_EMBEDDING_MODEL" => "new-var-model")
-
-      result = boot(env:)
-
-      expect(result.llm_config.for(:embedding).model).to eq("new-var-model")
-    end
-
-    it "applies SFL_TASK_<NAME>_TEMPERATURE as a params[:temperature]" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_TEMPERATURE" => "0.3")
-
-      result = boot(env:)
-
-      expect(result.llm_config.for(:pass_two_annotation).params).to eq(temperature: 0.3)
-    end
-
-    it "reads SEED, MAX_TOKENS and REASONING_EFFORT into params, as the request knobs (fact 6)" do
-      env = base_env.merge(
-        "SFL_TASK_PASS_TWO_ANNOTATION_SEED" => "42",
-        "SFL_TASK_PASS_TWO_ANNOTATION_MAX_TOKENS" => "2048",
-        "SFL_TASK_PASS_TWO_ANNOTATION_REASONING_EFFORT" => "low"
-      )
-
-      result = boot(env:)
-
-      expect(result.llm_config.for(:pass_two_annotation).params).to eq(seed: 42, max_tokens: 2048, reasoning_effort: "low")
-    end
-
-    it "fails at startup naming the ENV var when SEED is not an integer" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_SEED" => "four")
-
-      expect { boot(env:) }.to raise_error(SFL::Boot::Error, /SFL_TASK_PASS_TWO_ANNOTATION_SEED must be an integer/)
-    end
-
-    it "fails at startup naming the ENV var when MAX_TOKENS is not an integer" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_MAX_TOKENS" => "2_048x")
-
-      expect { boot(env:) }.to raise_error(SFL::Boot::Error, /SFL_TASK_PASS_TWO_ANNOTATION_MAX_TOKENS must be an integer/)
-    end
-
-    it "treats TEMPERATURE=none as omit_temperature, not as 0.0 (fact 6)" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_TEMPERATURE" => "none")
-
-      result = boot(env:)
-
-      expect(result.llm_config.for(:pass_two_annotation).params).to eq(omit_temperature: true)
-    end
-
-    it "treats REASONING_EFFORT=none as no reasoning param at all" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_REASONING_EFFORT" => "none")
-
-      result = boot(env:)
-
-      expect(result.llm_config.for(:pass_two_annotation).params).to eq({})
+      expect(result.llm_config.for(:narrative_generation).model).to eq("narrator-model")
+      expect(result.llm_config.for(:context_synthesis).model).to eq("synth-model")
     end
 
     it "builds a real Embedder wired to OLLAMA_BASE_URL/the resolved embedding model" do
@@ -163,34 +177,33 @@ RSpec.describe SFL::Boot do
     end
 
     it "raises Boot::Error when MISTRAL_API_KEY is missing for a mistral-provider task" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_PROVIDER" => "mistral",
-        "SFL_TASK_PASS_TWO_ANNOTATION_MODEL" => "mistral-small-latest")
+      yaml = models_yaml_with("pass_two_annotation" => { "provider" => "mistral", "model" => "mistral-small-latest" })
 
-      expect { boot(env:) }.to raise_error(SFL::Boot::Error, /MISTRAL_API_KEY/)
+      expect { boot(env: base_env, models_yaml: yaml) }.to raise_error(SFL::Boot::Error, /MISTRAL_API_KEY/)
     end
 
     it "does not require an API key for :ollama as a primary task provider, not just embedding" do
-      env = base_env.merge("SFL_TASK_PASS_TWO_ANNOTATION_PROVIDER" => "ollama",
-        "SFL_TASK_PASS_TWO_ANNOTATION_MODEL" => "llama3")
+      yaml = models_yaml_with("pass_two_annotation" => { "provider" => "ollama", "model" => "llama3" })
 
-      expect { boot(env:) }.not_to raise_error
+      expect { boot(env: base_env, models_yaml: yaml) }.not_to raise_error
     end
 
     it "raises Boot::Error when a required provider API key is missing" do
-      env = base_env.merge("SFL_TASK_CONTEXT_SYNTHESIS_PROVIDER" => "openai",
-        "SFL_TASK_CONTEXT_SYNTHESIS_MODEL" => "gpt-x")
-      # NOTE: no OPENAI_API_KEY set
+      yaml = models_yaml_with("context_synthesis" => { "provider" => "openai", "model" => "gpt-x" })
 
-      expect { boot(env:) }.to raise_error(SFL::Boot::Error, /OPENAI_API_KEY/)
+      expect { boot(env: base_env, models_yaml: yaml) }.to raise_error(SFL::Boot::Error, /OPENAI_API_KEY/)
     end
 
     it "does not require an API key for the ollama-provider embedding task" do
       expect { boot(env: base_env) }.not_to raise_error
     end
 
-    it "returns nil llm_config/embedder/classifier when require_llm: false" do
+    it "returns nil llm_config/embedder/classifier when require_llm: false and skips build_llm_collaborators" do
+      allow(described_class).to receive(:build_llm_collaborators)
+
       result = boot(env: base_env, require_llm: false)
 
+      expect(described_class).not_to have_received(:build_llm_collaborators)
       expect(result.llm_config).to be_nil
       expect(result.embedder).to be_nil
       expect(result.classifier).to be_nil
@@ -285,6 +298,7 @@ RSpec.describe SFL::Boot do
 
   describe "Pass 1 sidecar command resolution" do
     it "returns a nil pass1_command when .sfl-python/interpreter_path has not been provisioned" do
+      allow(File).to receive(:exist?).and_call_original
       allow(File).to receive(:exist?).with(SFL::Boot::INTERPRETER_PATH_FILE).and_return(false)
 
       result = boot(env: base_env)
@@ -295,6 +309,7 @@ RSpec.describe SFL::Boot do
     end
 
     it "builds [interpreter, sidecar_script, --model, model] when interpreter_path is provisioned" do
+      allow(File).to receive(:exist?).and_call_original
       allow(File).to receive(:exist?).with(SFL::Boot::INTERPRETER_PATH_FILE).and_return(true)
       allow(File).to receive(:read).with(SFL::Boot::INTERPRETER_PATH_FILE).and_return("/opt/py/bin/python3\n")
 
@@ -312,6 +327,7 @@ RSpec.describe SFL::Boot do
 
     it "sets pass1_env to PYTHONPATH=PYTHON_TARGET_DIR when interpreter_path is provisioned (the vendored " \
       "install lives in an isolated --target dir, not the interpreter's own site-packages)" do
+      allow(File).to receive(:exist?).and_call_original
       allow(File).to receive(:exist?).with(SFL::Boot::INTERPRETER_PATH_FILE).and_return(true)
       allow(File).to receive(:read).with(SFL::Boot::INTERPRETER_PATH_FILE).and_return("/opt/py/bin/python3\n")
 
@@ -323,18 +339,17 @@ RSpec.describe SFL::Boot do
 
   describe "ingest_classification and loader_drafting task configs" do
     it "defaults ingest_classification to the embedding task's default provider/model" do
-      result = boot(env: base_env.merge("EMBEDDING_MODEL" => "embeddinggemma:latest"))
+      result = boot(env: base_env)
 
       task = result.llm_config.for(:ingest_classification)
       expect(task.provider).to eq(:ollama)
       expect(task.model).to eq("embeddinggemma:latest")
     end
 
-    it "honors SFL_TASK_INGEST_CLASSIFICATION_MODEL/_PROVIDER overrides" do
-      result = boot(env: base_env.merge(
-        "SFL_TASK_INGEST_CLASSIFICATION_MODEL" => "custom-cheap-model",
-        "SFL_TASK_INGEST_CLASSIFICATION_PROVIDER" => "openrouter"
-      ))
+    it "honors ingest_classification overrides in models YAML" do
+      yaml = models_yaml_with("ingest_classification" => { "provider" => "openrouter", "model" => "custom-cheap-model" })
+
+      result = boot(env: base_env, models_yaml: yaml)
 
       task = result.llm_config.for(:ingest_classification)
       expect(task.provider).to eq(:openrouter)
@@ -350,12 +365,10 @@ RSpec.describe SFL::Boot do
       expect(loader_drafting.model).to eq(pass_two.model)
     end
 
-    it "honors SFL_TASK_LOADER_DRAFTING_MODEL/_PROVIDER overrides" do
-      result = boot(env: base_env.merge(
-        "SFL_TASK_LOADER_DRAFTING_MODEL" => "custom-reasoning-model",
-        "SFL_TASK_LOADER_DRAFTING_PROVIDER" => "anthropic",
-        "ANTHROPIC_API_KEY" => "anthropic-key"
-      ))
+    it "honors loader_drafting overrides in models YAML" do
+      yaml = models_yaml_with("loader_drafting" => { "provider" => "anthropic", "model" => "custom-reasoning-model" })
+
+      result = boot(env: base_env.merge("ANTHROPIC_API_KEY" => "anthropic-key"), models_yaml: yaml)
 
       task = result.llm_config.for(:loader_drafting)
       expect(task.provider).to eq(:anthropic)
@@ -394,27 +407,29 @@ RSpec.describe SFL::Boot do
       end.to raise_error(SFL::Boot::Error, /DATABASE_URL/)
     end
 
-    it "resolves a task from its task_models row when no env var sets it (fact 58)" do
-      env = base_env.merge("DATABASE_URL" => SFL::Store::StoreTestDb::TEST_DATABASE_URL)
-      SFL::Store::StoreTestDb.clean!
-      SFL::Store::PgModelRepository.new(SFL::Store::StoreTestDb.db)
-        .assign(:loader_drafting, provider: "openrouter", model_id: "db/drafter")
+    it "resolves task models from YAML config without querying task_models even when require_db: true" do
+      with_models_yaml(default_models_yaml) do |path|
+        env = base_env.merge(
+          "DATABASE_URL" => SFL::Store::StoreTestDb::TEST_DATABASE_URL,
+          "SFL_MODELS_CONFIG" => path
+        )
 
-      result = described_class.call(env:, load_dotenv: false, require_db: true, require_tracing: false)
+        result = described_class.call(env:, load_dotenv: false, require_db: true, require_tracing: false)
 
-      begin
-        expect(result.llm_config.for(:loader_drafting)).to have_attributes(model: "db/drafter", source: :db)
-        expect(result.llm_config.for(:pass_two_annotation)).to have_attributes(model: "openrouter/gemini-pro", source: :env)
-        expect(result.llm_config.for(:context_synthesis).source).to eq(:default)
-      ensure
-        result.db.disconnect
+        begin
+          expect(result.llm_config.for(:pass_two_annotation)).to have_attributes(model: "gemini-pro", source: :config)
+          expect(result.llm_config.for(:loader_drafting).source).to eq(:default)
+          expect(result.llm_config.tasks.values.map(&:source).uniq).to contain_exactly(:config, :default)
+        ensure
+          result.db.disconnect
+        end
       end
     end
 
-    it "resolves task models from env and defaults only when require_db: false (fact 59)" do
+    it "resolves task models from config and defaults only when require_db: false" do
       result = boot(env: base_env)
 
-      expect(result.llm_config.tasks.values.map(&:source).uniq).to contain_exactly(:env, :default)
+      expect(result.llm_config.tasks.values.map(&:source).uniq).to contain_exactly(:config, :default)
       expect(result.model_resolver.resolve[:loader_drafting].source).to eq(:default)
     end
 
@@ -461,14 +476,6 @@ RSpec.describe SFL::Boot do
       allow(Sequel::Migrator).to receive(:is_current?).and_raise(Sequel::DatabaseError, "gone")
 
       expect { described_class.ensure_schema_current!(db) }.to raise_error(SFL::Boot::SchemaError, /schema check failed for database .*: gone/)
-    end
-  end
-
-  describe ".model_catalogs" do
-    it "lists the ruby_llm registry, Ollama at OLLAMA_BASE_URL and OpenRouter" do
-      catalogs = described_class.model_catalogs(env: { "OLLAMA_BASE_URL" => "http://ollama:1" }, load_dotenv: false)
-
-      expect(catalogs.map(&:name)).to eq(%w[ruby_llm ollama openrouter])
     end
   end
 

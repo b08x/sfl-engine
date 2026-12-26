@@ -273,7 +273,7 @@ module SFL
       Signal.trap("INT", "DEFAULT")
     end
 
-    module_function def run_conversation(input, options)
+    module_function def run_conversation(input, options, loaders: nil)
       with_interrupt_trap do |stop_flag|
         boot_result = Boot.call(require_llm: !options[:pass1_only], require_tracing: !options[:disable_tracing],
           require_schema: options[:store] == true)
@@ -281,21 +281,23 @@ module SFL
         files = gather_conversation_files(input, options, boot_result)
         raise UsageError, "No valid files found in #{input}" if files.empty?
 
+        loaders ||= default_loader_registry
         options = with_dashboard(boot_result, options, stop_flag, kind: "annotate", documents: files.size)
         sink = build_run_sink(boot_result, options, kind: "annotate")
         engine = build_conversation_engine(boot_result, options, stop_flag, sink:)
 
-        show(options) { with_run(sink, stop_flag) { convert_files(files, options, engine, boot_result, stop_flag) } }
+        show(options) { with_run(sink, stop_flag) { convert_files(files, options, engine, boot_result, stop_flag, loaders:) } }
       end
     end
 
-    module_function def convert_files(files, options, engine, boot_result, stop_flag)
+    module_function def convert_files(files, options, engine, boot_result, stop_flag, loaders: nil)
+      loaders ||= default_loader_registry
       failures = []
       files.each do |file|
         break if stop_flag.stopped?
 
         puts "=== #{file[:label]} ===" if files.size > 1
-        failures.concat(Array(process_conversation_file(file, files, options, engine, boot_result)))
+        failures.concat(Array(process_conversation_file(file, files, options, engine, boot_result, loaders:)))
       rescue *FILE_ERRORS => e
         warn "[ERROR] #{file[:label]}: #{e.message}"
         failures << file[:label]
@@ -323,10 +325,8 @@ module SFL
     # explicit opt-out for batch runs that accept partial degradation.
     # @return [String, nil] a label for the aggregated failure list when this
     #   file's report is degraded, nil when it is sound
-    module_function def process_conversation_file(file, files, options, engine, boot_result)
-      source = Analysis::ConversationSource.new(
-        Core::Refs::FileRefBuilder.call(file[:path]), source_type: file[:source_type]
-      )
+    module_function def process_conversation_file(file, files, options, engine, boot_result, loaders: nil)
+      source = build_conversation_source(file, loaders || default_loader_registry)
       result = engine.analyze(source, label: file[:label], store: options[:store],
         resume: options[:resume], topics: options[:topics], pass_one_only: options[:pass1_only])
       output_dir = if files.size > 1
@@ -339,6 +339,18 @@ module SFL
       write_narrative(result, output_dir, boot_result, options) if options[:narrative]
       print_interrupt_status(result, file[:path], :conversation) if result.metadata[:interrupted]
       degraded
+    end
+
+    module_function def default_loader_registry
+      Core::Registry.new.tap { |r| Core::Loaders::Catalog.register_into(r) }
+    end
+
+    module_function def build_conversation_source(file, loaders)
+      ref = Core::Refs::FileRefBuilder.call(file[:path])
+      catalog_types = Ingest::Orchestrator::CATALOG_LOADER_SOURCE_TYPES
+      return Analysis::ConversationSource.new(ref, source_type: file[:source_type]) unless catalog_types.key?(file[:source_type])
+
+      loaders.resolve!(catalog_types.fetch(file[:source_type]), ref:)
     end
 
     module_function def fail_on_fallback?(options, defaulted)
@@ -356,10 +368,6 @@ module SFL
     #   actually parsed them. A raw export .json file skipped format validation entirely as a
     #   single-file argument before this method existed (only directory-glob mode filtered by
     #   extension) — live-verified gap, 2026-08-02: see ChatExportExpander's own comment.
-    # rubocop:disable Metrics/AbcSize -- one
-    # flat gather-native/gather-and-expand-exports/combine sequence, plus the per-export-path
-    # rescue for F11 partial-failure isolation; splitting further would only relocate, not
-    # reduce, this.
     module_function def gather_conversation_files(input, options, boot_result)
       all_paths = File.directory?(input) ? Dir.glob(File.join(input, "**", "*")).select { |p| File.file?(p) } : [input]
 
@@ -374,8 +382,38 @@ module SFL
         []
       end
 
-      dynamic_paths = all_paths.select { |p| %w[.md .txt .rtf .csv .tsv .log].include?(File.extname(p).downcase) }
-      dynamic = dynamic_paths.flat_map do |p|
+      remaining_paths = all_paths - native.map { |f| f[:path] } - export_paths
+      catalog = catalog_conversation_files(remaining_paths)
+      remaining_paths -= catalog.map { |f| f[:path] }
+      warn_unrecognized_csv_paths(remaining_paths)
+
+      dynamic_paths = remaining_paths.select { |p| %w[.md .txt .rtf .tsv .log].include?(File.extname(p).downcase) }
+      dynamic = expand_dynamic_paths(dynamic_paths, options, boot_result)
+
+      native + expanded + catalog + dynamic
+    end
+
+    module_function def catalog_conversation_files(paths)
+      catalog_types = Ingest::Orchestrator::CATALOG_LOADER_SOURCE_TYPES
+      paths.filter_map do |p|
+        rule = Ingest::DeterministicRules.classify(p)
+        next unless rule && rule[:mode] == "conversation" && catalog_types.key?(rule[:source_type])
+
+        { path: p, source_type: rule[:source_type], label: File.basename(p, ".*") }
+      end
+    end
+
+    module_function def warn_unrecognized_csv_paths(paths)
+      paths.each do |p|
+        next unless File.extname(p).casecmp(".csv").zero?
+
+        warn "[WARN] #{p}: unrecognized .csv header signature; skipping " \
+          "(add an entry to CSV_HEADER_SIGNATURES or run sfl-analyze ingest)"
+      end
+    end
+
+    module_function def expand_dynamic_paths(paths, options, boot_result)
+      paths.flat_map do |p|
         unless boot_result.lm_factory
           warn "[WARN] #{p}: dynamic expansion requires an LLM (omit --pass1-only)"
           next []
@@ -388,10 +426,7 @@ module SFL
         warn e.backtrace&.join("\n")
         []
       end
-
-      native + expanded + dynamic
     end
-    # rubocop:enable Metrics/AbcSize
 
     module_function def run_documentation(input, options)
       with_interrupt_trap do |stop_flag|
@@ -812,11 +847,29 @@ module SFL
         pct = (defaulted * 100.0 / clauses.size).round(1)
         warn "[WARN] #{defaulted}/#{clauses.size} clauses (#{pct}%) carry fallback/stub values — see the Data " \
           "Quality section."
+        warn_fallback_causes(Formatters::FallbackSummary.from_clauses(clauses))
       end
 
       puts "\nGenerated:"
       paths.each { |format, path| puts "  #{format.to_s.upcase}: #{path}" }
       defaulted
+    end
+
+    module_function def warn_fallback_causes(fallback_summary)
+      return if fallback_summary.empty?
+
+      if fallback_summary.size == 1
+        entry = fallback_summary.first
+        reason = entry[:reason].gsub(/\s+/, " ").strip
+        unit = (entry[:count] == 1) ? "clause" : "clauses"
+        warn "[WARN] fallback cause: #{reason} (#{entry[:count]} #{unit})"
+        return
+      end
+
+      top = fallback_summary.first(3).map { |entry| "#{entry[:reason].gsub(/\s+/, ' ').strip} (#{entry[:count]})" }
+      overflow = fallback_summary.size - top.size
+      suffix = overflow.positive? ? "; +#{overflow} more" : ""
+      warn "[WARN] fallback causes: #{top.join('; ')}#{suffix}"
     end
   end
   # rubocop:enable Metrics/ModuleLength

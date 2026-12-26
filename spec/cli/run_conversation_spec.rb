@@ -32,10 +32,10 @@ RSpec.describe SFL::CLI do
     }
   end
 
-  def clause(annotation_source)
+  def clause(annotation_source, reasoning: nil)
     interpersonal = SFL::Core::Types::InterpersonalPayload.new(
       clause_id: "syn-1", mood: "declarative", modality_weight: 0.5, tenor: 0.5,
-      speaker_attitude: nil, reasoning: nil, annotation_source:
+      speaker_attitude: nil, reasoning:, annotation_source:
     )
     instance_double(SFL::Core::Types::AnnotatedClause, interpersonal:)
   end
@@ -108,6 +108,40 @@ RSpec.describe SFL::CLI do
 
       expect { expect(described_class.run_conversation("spec/fixtures/inputs/sample.jsonl", options)).to eq(1) }
         .to output(%r{1/2 clauses \(50.0%\) carry fallback}).to_stderr
+    end
+
+    it "emits one concise fallback cause line for a single unique reason and returns the integer defaulted count" do
+      turn = instance_double(
+        SFL::Core::Types::ConversationTurn,
+        clauses: [clause("llm"), clause("fallback", reasoning: "HTTP 429\nrate limit")]
+      )
+      result = instance_double(SFL::Core::Types::AnalysisResult, metadata: { interrupted: false }, turns: [turn])
+
+      defaulted = nil
+      expect { defaulted = described_class.finish_report(result, "./out") }
+        .to output(
+          %r{1/2 clauses \(50.0%\) carry fallback.*\n\[WARN\] fallback cause: HTTP 429 rate limit \(1 clause\)}
+        ).to_stderr
+      expect(defaulted).to eq(1)
+    end
+
+    it "emits a capped semicolon-separated fallback causes line for more than 3 distinct reasons" do
+      clauses = [
+        clause("fallback", reasoning: "cause A"),
+        clause("fallback", reasoning: "cause A"),
+        clause("fallback", reasoning: "cause B"),
+        clause("fallback", reasoning: "cause C"),
+        clause("fallback", reasoning: "cause D"),
+      ]
+      turn = instance_double(SFL::Core::Types::ConversationTurn, clauses:)
+      result = instance_double(SFL::Core::Types::AnalysisResult, metadata: { interrupted: false }, turns: [turn])
+
+      defaulted = nil
+      expect { defaulted = described_class.finish_report(result, "./out") }
+        .to output(
+          /\[WARN\] fallback causes: cause A \(2\); cause B \(1\); cause C \(1\); \+1 more/
+        ).to_stderr
+      expect(defaulted).to eq(5)
     end
 
     it "still writes the artifacts for a fully-defaulted run before failing it" do
@@ -261,6 +295,185 @@ RSpec.describe SFL::CLI do
       allow(described_class).to receive(:run_conversation).and_return(1)
 
       expect(described_class.run(%w[conversation spec/fixtures/inputs/sample.jsonl])).to eq(1)
+    end
+  end
+
+  describe "catalog loader dispatch in conversation mode" do
+    let(:dialpad_csv_content) { "time,name,content\n00:00:01,Alice,Hello world.\n00:00:02,Bob,Hi Alice.\n" }
+    let(:unrecognized_csv_content) { "col_a,col_b\n1,2\n" }
+    let(:pass1_boot_result) do
+      SFL::Boot::Result.new(
+        db: nil,
+        llm_config: instance_double(SFL::LLM::Config, header: {}),
+        lm_factory: nil,
+        embedder: nil,
+        pass1_command: nil,
+        spacy_model: "en_core_web_sm"
+      )
+    end
+
+    before do
+      allow(described_class).to receive(:gather_conversation_files).and_call_original
+      allow(SFL::Analysis::DynamicFormatExpander).to receive(:expand).and_return([])
+      allow(SFL::Analysis::ChatExportExpander).to receive(:expand).and_return([])
+      allow(engine).to receive(:analyze).and_return(result_with("stub"))
+    end
+
+    it "routes dialpad_transcript_20261205.csv via DialpadTranscriptSource without LLM expansion" do
+      allow(SFL::Boot).to receive(:call).and_return(pass1_boot_result)
+
+      Dir.mktmpdir do |dir|
+        csv_path = File.join(dir, "dialpad_transcript_20261205.csv")
+        File.write(csv_path, dialpad_csv_content)
+        out_dir = File.join(dir, "out")
+
+        status = described_class.run_conversation(csv_path, options.merge(output_dir: out_dir, pass1_only: true))
+
+        expect(status).to eq(0)
+        expect(engine).to have_received(:analyze).with(
+          an_instance_of(SFL::Core::Loaders::DialpadTranscriptSource),
+          hash_including(label: "dialpad_transcript_20261205", pass_one_only: true)
+        )
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand)
+        expect(Dir).not_to exist(File.join(out_dir, "_expanded"))
+      end
+    end
+
+    it "routes an arbitrarily named Dialpad CSV via header sniffing with zero LLM calls" do
+      allow(SFL::Boot).to receive(:call).and_return(pass1_boot_result)
+
+      Dir.mktmpdir do |dir|
+        csv_path = File.join(dir, "export.csv")
+        File.write(csv_path, dialpad_csv_content)
+        out_dir = File.join(dir, "out")
+
+        status = described_class.run_conversation(csv_path, options.merge(output_dir: out_dir, pass1_only: true))
+
+        expect(status).to eq(0)
+        expect(engine).to have_received(:analyze).with(
+          an_instance_of(SFL::Core::Loaders::DialpadTranscriptSource),
+          hash_including(label: "export", pass_one_only: true)
+        )
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand)
+        expect(Dir).not_to exist(File.join(out_dir, "_expanded"))
+      end
+    end
+
+    it "warns and skips an unrecognized .csv alongside valid siblings, exiting 0" do
+      allow(SFL::Boot).to receive(:call).and_return(pass1_boot_result)
+
+      Dir.mktmpdir do |dir|
+        good_csv = File.join(dir, "dialpad_transcript_20261205.csv")
+        bad_csv = File.join(dir, "random_table.csv")
+        File.write(good_csv, dialpad_csv_content)
+        File.write(bad_csv, unrecognized_csv_content)
+        out_dir = File.join(dir, "out")
+
+        status = nil
+        expect do
+          status = described_class.run_conversation(dir, options.merge(output_dir: out_dir, pass1_only: true))
+        end.to output(/\[WARN\] .*random_table\.csv: unrecognized \.csv header signature; skipping/).to_stderr
+
+        expect(status).to eq(0)
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand)
+        expect(engine).to have_received(:analyze).once.with(
+          an_instance_of(SFL::Core::Loaders::DialpadTranscriptSource),
+          hash_including(label: "dialpad_transcript_20261205")
+        )
+      end
+    end
+
+    it "warns and raises UsageError when an unrecognized .csv is the sole input" do
+      allow(SFL::Boot).to receive(:call).and_return(pass1_boot_result)
+
+      Dir.mktmpdir do |dir|
+        bad_csv = File.join(dir, "random_table.csv")
+        File.write(bad_csv, unrecognized_csv_content)
+        out_dir = File.join(dir, "out")
+
+        expect do
+          expect do
+            described_class.run_conversation(bad_csv, options.merge(output_dir: out_dir, pass1_only: true))
+          end.to raise_error(SFL::CLI::UsageError, /No valid files found/)
+        end.to output(/\[WARN\] .*random_table\.csv: unrecognized \.csv header signature; skipping/).to_stderr
+
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand)
+      end
+    end
+
+    it "routes transcription_meeting.txt through CATALOG_LOADER_SOURCE_TYPES without DynamicFormatExpander" do
+      allow(SFL::Boot).to receive(:call).and_return(pass1_boot_result)
+
+      Dir.mktmpdir do |dir|
+        txt_path = File.join(dir, "transcription_meeting.txt")
+        File.write(txt_path, "00:00:01 Alice: Hello\n")
+        out_dir = File.join(dir, "out")
+
+        status = described_class.run_conversation(txt_path, options.merge(output_dir: out_dir, pass1_only: true))
+
+        expect(status).to eq(0)
+        expect(engine).to have_received(:analyze).with(
+          an_instance_of(SFL::Core::Loaders::TranscriptionSource),
+          hash_including(label: "transcription_meeting")
+        )
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand)
+      end
+    end
+
+    it "does not route image-123.meta.yaml (mode: knowledge_base) as a conversation catalog loader" do
+      Dir.mktmpdir do |dir|
+        yaml_path = File.join(dir, "image-123.meta.yaml")
+        File.write(yaml_path, "caption: A diagram\n")
+
+        gathered = described_class.gather_conversation_files(yaml_path, options.merge(output_dir: dir), pass1_boot_result)
+
+        expect(gathered).to eq([])
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand)
+      end
+    end
+
+    def write_mixed_dir(dir)
+      paths = {
+        jsonl: File.join(dir, "native.jsonl"),
+        json: File.join(dir, "export.json"),
+        dialpad: File.join(dir, "dialpad_transcript_20261205.csv"),
+        unknown_csv: File.join(dir, "unknown.csv"),
+        md: File.join(dir, "notes.md"),
+        tsv: File.join(dir, "table.tsv"),
+      }
+      File.write(paths[:jsonl], "{}\n")
+      File.write(paths[:json], "[]")
+      File.write(paths[:dialpad], dialpad_csv_content)
+      File.write(paths[:unknown_csv], unrecognized_csv_content)
+      File.write(paths[:md], "# Notes\n")
+      File.write(paths[:tsv], "a\tb\n1\t2\n")
+      paths
+    end
+
+    it "handles a mixed directory preserving native, JSON export, catalog, warn-and-skip .csv, and dynamic fallback" do
+      client = Object.new
+      allow(boot_result.lm_factory).to receive(:structured_client_for).with(:context_synthesis).and_return(client)
+
+      Dir.mktmpdir do |dir|
+        paths = write_mixed_dir(dir)
+        out_dir = File.join(dir, "out")
+        expanded = { path: File.join(out_dir, "_expanded", "chat.jsonl"), source_type: "chat_chatgpt", label: "chat" }
+        dynamic = { path: File.join(out_dir, "_expanded", "dyn.jsonl"), source_type: "chat_native", label: "dyn" }
+        allow(SFL::Analysis::ChatExportExpander).to receive(:expand).with(paths[:json], dest_dir: anything).and_return([expanded])
+        allow(SFL::Analysis::DynamicFormatExpander).to receive(:expand).with(paths[:md], dest_dir: anything, client:, logger: anything).and_return([dynamic])
+        allow(SFL::Analysis::DynamicFormatExpander).to receive(:expand).with(paths[:tsv], dest_dir: anything, client:, logger: anything).and_return([])
+
+        gathered = nil
+        expect { gathered = described_class.gather_conversation_files(dir, options.merge(output_dir: out_dir), boot_result) }
+          .to output(/\[WARN\] .*unknown\.csv: unrecognized \.csv header signature; skipping/).to_stderr
+
+        expect(gathered).to contain_exactly(
+          { path: paths[:jsonl], source_type: "chat_native", label: "native" }, expanded,
+          { path: paths[:dialpad], source_type: "dialpad_transcript", label: "dialpad_transcript_20261205" }, dynamic
+        )
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand).with(paths[:unknown_csv], any_args)
+        expect(SFL::Analysis::DynamicFormatExpander).not_to have_received(:expand).with(paths[:dialpad], any_args)
+      end
     end
   end
 end

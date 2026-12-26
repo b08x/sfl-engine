@@ -49,6 +49,40 @@ RSpec.describe SFL::Formatters::MarkdownFormatter do
     expect(described_class.new(flagged).render).to include("## ⚠️ Data Quality")
   end
 
+  it "renders deduplicated pluralized fallback causes inside the data quality section" do
+    rate_limit = build_annotated_clause(annotation_source: "fallback")
+    rate_limit = rate_limit.new(interpersonal: rate_limit.interpersonal.new(reasoning: "HTTP 429 rate limit"))
+    parse_error = build_annotated_clause(annotation_source: "fallback")
+    parse_error = parse_error.new(interpersonal: parse_error.interpersonal.new(reasoning: "JSON parse error"))
+    turn_with_fallbacks = build_turn(clauses: [rate_limit, rate_limit, parse_error])
+    flagged = build_analysis_result(metadata:, turns: [turn_with_fallbacks], speaker_profiles: {})
+
+    rendered = described_class.new(flagged).render
+    expect(rendered).to include("## ⚠️ Data Quality")
+    expect(rendered).to include(
+      "**Fallback causes:**\n- (2 clauses) HTTP 429 rate limit\n- (1 clause) JSON parse error"
+    )
+  end
+
+  it "omits fallback causes when only stub or chunk_artifact clauses exist" do
+    stub_clause = build_annotated_clause(annotation_source: "stub")
+    artifact_clause = build_annotated_clause(annotation_source: "chunk_artifact")
+    turn_mixed = build_turn(clauses: [stub_clause, artifact_clause])
+    flagged = build_analysis_result(metadata:, turns: [turn_mixed], speaker_profiles: {})
+
+    rendered = described_class.new(flagged).render
+    expect(rendered).to include("## ⚠️ Data Quality")
+    expect(rendered).not_to include("**Fallback causes:**")
+  end
+
+  it "omits the data quality section entirely when all clauses are llm-annotated" do
+    llm_clause = build_annotated_clause(annotation_source: "llm")
+    clean = build_analysis_result(metadata:, turns: [build_turn(clauses: [llm_clause])], speaker_profiles: {})
+
+    expect(described_class.new(clean).render).not_to include("## ⚠️ Data Quality")
+    expect(described_class.new(clean).render).not_to include("**Fallback causes:**")
+  end
+
   it "renders cohesion metrics when a turn has cohesion data" do
     turn_with_cohesion = build_turn(turn_id: 2, speaker: "Bob")
     turn_with_cohesion = turn_with_cohesion.new(cohesion:)

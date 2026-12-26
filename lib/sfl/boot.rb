@@ -2,6 +2,7 @@
 
 require "dotenv"
 require "securerandom"
+require "yaml"
 
 module SFL
   # Composition root: the ONLY place in this codebase that reads ENV (at call
@@ -21,7 +22,7 @@ module SFL
     # for unregistered tasks, ensuring missed entries fail loudly.
     TASK_NAMES = %i[
       pass_two_annotation
-      pass_two_batch_annotation
+      pass_two_grouped_annotation
       context_synthesis
       narrative_generation
       embedding
@@ -57,6 +58,7 @@ module SFL
     # spaCy is installed via `pip install --target` to PYTHON_TARGET_DIR, so
     # the sidecar subprocess needs PYTHONPATH set to this directory.
     APP_ROOT = File.expand_path("../..", __dir__)
+    DEFAULT_MODELS_CONFIG_PATH = File.join(APP_ROOT, "config", "models.yml")
     INTERPRETER_PATH_FILE = File.join(APP_ROOT, ".sfl-python", "interpreter_path")
     PYTHON_TARGET_DIR = File.join(APP_ROOT, ".sfl-python", "python")
     MIGRATIONS_DIR = File.join(APP_ROOT, "db", "migrations")
@@ -77,8 +79,9 @@ module SFL
     # @param ruby_llm [Module] injectable seam so specs never touch the real ::RubyLLM
     # @return [Boot::Result]
     # @raise [Boot::Error] a required provider API key is missing, DATABASE_URL is unset, the
-    #   database connection fails, the schema is behind (require_schema), the task_models table cannot be read, or Langfuse tracing is unreachable and the operator declined
-    #   to continue without it
+    #   database connection fails, the schema is behind (require_schema), the models YAML config
+    #   is missing (when explicitly set) or malformed/invalid, or Langfuse tracing is unreachable
+    #   and the operator declined to continue without it
     module_function def call(
       env: ENV,
       load_dotenv: true,
@@ -92,7 +95,7 @@ module SFL
       Dotenv.load if load_dotenv
 
       db = connect_db_step(env, require_db:, require_schema:)
-      model_resolver = build_model_resolver(env, db)
+      model_resolver = build_model_resolver(env)
 
       llm_config, lm_factory, embedder, classifier = build_llm_collaborators(env, model_resolver) if require_llm
 
@@ -120,9 +123,32 @@ module SFL
       db
     end
 
-    # The task_models rows are read only when Boot connected to the database.
-    module_function def build_model_resolver(env, db)
-      TaskModelResolver.new(env:, store: db && Store::PgModelRepository.new(db))
+    # Loads the non-secret task model config from `SFL_MODELS_CONFIG` or the
+    # default `config/models.yml` (treated as empty when the default file is absent).
+    module_function def build_model_resolver(env, _db = nil)
+      TaskModelResolver.new(config: load_models_config(env))
+    end
+
+    module_function def load_models_config(env)
+      explicit_path = presence(env["SFL_MODELS_CONFIG"])
+      path = explicit_path || DEFAULT_MODELS_CONFIG_PATH
+
+      unless File.exist?(path)
+        raise Error, "models config file not found: #{path}" if explicit_path
+
+        return {}
+      end
+
+      parsed = YAML.safe_load_file(path, permitted_classes: [], aliases: false)
+      raise Error, "models config #{path} must be a YAML mapping at the root" unless parsed.is_a?(Hash)
+
+      tasks = parsed.fetch("tasks", {})
+      return {} if tasks.nil?
+      raise Error, "models config #{path} 'tasks' must be a YAML mapping" unless tasks.is_a?(Hash)
+
+      tasks
+    rescue Psych::Exception, SystemCallError => e
+      raise Error, "cannot load models config #{path}: #{e.class}: #{e.message}"
     end
 
     module_function def resolve_spacy_model(env) = env["SPACY_MODEL"] || DEFAULT_SPACY_MODEL
@@ -158,9 +184,10 @@ module SFL
     JOURNALD_SOCKET = "/run/systemd/journal/socket"
 
     # Logger for the CLI and API. SFL_LOG_TARGET is a comma list of stderr
-    # (default) and journald; each log call goes to every listed target.
-    # SFL_LOG_LEVEL picks the minimum severity (default info). Every line is
-    # tagged with {.run_id}.
+    # and journald; each log call goes to every listed target. When unset or
+    # blank, stderr and journald are both used if +journald_socket+ exists,
+    # otherwise stderr alone. SFL_LOG_LEVEL picks the minimum severity (default
+    # info). Every line is tagged with {.run_id}.
     #
     # While the foreground dashboard owns the terminal, +screen+ (built with
     # the minimum level) takes the place of the stderr target, and is added
@@ -168,13 +195,13 @@ module SFL
     # the run's log. journald is unaffected.
     # @param env [#[]] environment source, injectable for tests
     # @param load_dotenv [Boolean] read .env first (off in tests)
-    # @param journald_socket [String] socket path that must exist for journald
+    # @param journald_socket [String] socket path checked for default and required when journald is explicitly listed
     # @param screen [#call, nil] level (Integer) -> Core::Ports::Logger, the dashboard's log
     # @return [Core::Ports::Logger]
-    # @raise [Error] on an unknown target or level, or a missing journald socket
+    # @raise [Error] on an unknown target or level, or a missing journald socket when explicitly requested
     module_function def logger(env: ENV, load_dotenv: true, journald_socket: JOURNALD_SOCKET, screen: nil)
       Dotenv.load if load_dotenv
-      targets = resolve_log_targets(env)
+      targets = resolve_log_targets(env, journald_socket:)
       level = resolve_log_level(env)
       loggers = build_loggers(targets, level, run_id(env:, load_dotenv: false), journald_socket, screen)
       loggers.one? ? loggers.first : Core::Ports::MultiLogger.new(loggers)
@@ -270,10 +297,11 @@ module SFL
       presence(env["SFL_RUN_ID"]) || (@generated_run_id ||= SecureRandom.uuid)
     end
 
-    module_function def resolve_log_targets(env)
+    module_function def resolve_log_targets(env, journald_socket: JOURNALD_SOCKET)
       raw = env["SFL_LOG_TARGET"].to_s
       targets = raw.split(",").map(&:strip).reject(&:empty?).uniq
-      targets = ["stderr"] if targets.empty?
+      return File.socket?(journald_socket) ? %w[stderr journald] : ["stderr"] if targets.empty?
+
       unknown = targets - LOG_TARGETS
       return targets if unknown.empty?
 
@@ -343,7 +371,7 @@ module SFL
       end
     end
 
-    module_function def build_llm_collaborators(env, model_resolver = TaskModelResolver.new(env:))
+    module_function def build_llm_collaborators(env, model_resolver = build_model_resolver(env))
       llm_config = model_resolver.call
       validate_api_keys!(llm_config, env)
 
@@ -354,26 +382,13 @@ module SFL
       [llm_config, lm_factory, embedder, classifier]
     end
 
-    # Per-task LLM configuration: SFL_TASK_<TASK_NAME>_{MODEL,PROVIDER,...}
-    # env vars, then the `task_models` rows in +store+, then the defaults
-    # (Boot::TaskModelResolver).
-    # @param store [Core::Ports::ModelStore, nil]
+    # Per-task LLM configuration from `config/models.yml` (or `SFL_MODELS_CONFIG`),
+    # falling back to built-in defaults (Boot::TaskModelResolver).
+    # @param store [Object, nil] ignored; retained for transition compatibility
     # @return [LLM::Config]
-    module_function def build_llm_config(env, store: nil) = TaskModelResolver.new(env:, store:).call
-
-    # The model listings `rake models:refresh` and the Models tab read: the
-    # ruby_llm registry, Ollama at OLLAMA_BASE_URL and OpenRouter (with
-    # OPENROUTER_API_KEY when set).
-    # @param env [#[]] environment source, injectable for tests
-    # @param load_dotenv [Boolean] read .env first (off in tests)
-    # @return [Array<Core::Ports::ModelCatalog>]
-    module_function def model_catalogs(env: ENV, load_dotenv: true)
-      Dotenv.load if load_dotenv
-      [
-        LLM::Catalogs::RubyLLMCatalog.new,
-        LLM::Catalogs::OllamaCatalog.new(base_url: presence(env["OLLAMA_BASE_URL"]) || DEFAULT_OLLAMA_BASE_URL),
-        LLM::Catalogs::OpenRouterCatalog.new(api_key: presence(env["OPENROUTER_API_KEY"])),
-      ]
+    module_function def build_llm_config(env, store: nil)
+      _ = store
+      build_model_resolver(env).call
     end
 
     # Every knob is optional. TEMPERATURE=none and REASONING_EFFORT=none mean

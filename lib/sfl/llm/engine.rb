@@ -39,6 +39,7 @@ module SFL
       MAX_ATTEMPTS = 3
       BASE_BACKOFF_SECONDS = 0.5
       RETRYABLE_HTTP_STATUSES = [408, 409, 425, 429, 500, 502, 503, 504].freeze
+      FATAL_HTTP_STATUSES = [401, 403, 404].freeze
       RETRYABLE_ERRORS = [Timeout::Error, IOError, SystemCallError].freeze
 
       # A 429 is a capacity signal, not a blip: it gets a longer base, more
@@ -190,7 +191,7 @@ module SFL
         batch_id = SecureRandom.uuid
         started_at = now
         logger.info("pass_two batch started", batch_id:, size: pairs.size)
-        raw_by_index, batch_error, stats = instrumenter.instrument("pass_two.batch", clause_count: pairs.size, batch_id:) do
+        raw_by_index, batch_error, batch_attempts, stats = instrumenter.instrument("pass_two.batch", clause_count: pairs.size, batch_id:) do
           resolve_chunk_with_bisection(pairs, chunk.context_pairs, context)
         end
 
@@ -201,7 +202,7 @@ module SFL
             next annotation_result_for(clause, raw) if raw
 
             missing << index
-            default_result(clause, missing_annotation_reason(index, batch_error))
+            default_result(clause, missing_annotation_reason(index, batch_error, attempts: batch_attempts))
           end
         end
 
@@ -220,30 +221,32 @@ module SFL
 
       private def resolve_chunk_with_bisection(pairs, context_pairs, context)
         state = { remaining: (2 * pairs.size) - 1, bisected_chunks: 0, bisection_requests: 0, raw_by_index: {} }
-        batch_error = bisect_indices(pairs, (0...(pairs.size)).to_a, context_pairs, context, 0, state)
-        [state[:raw_by_index], batch_error, state.slice(:bisected_chunks, :bisection_requests)]
+        batch_error, batch_attempts = bisect_indices(pairs, (0...(pairs.size)).to_a, context_pairs, context, 0, state)
+        [state[:raw_by_index], batch_error, batch_attempts, state.slice(:bisected_chunks, :bisection_requests)]
       end
 
       private def bisect_indices(all_pairs, indices, context_pairs, context, depth, state)
-        return nil if indices.empty? || state[:remaining] <= 0
+        return [nil, nil] if indices.empty? || state[:remaining] <= 0
 
         state[:remaining] -= 1
         state[:bisection_requests] += 1 if depth.positive?
         sub_pairs = indices.map { |i| all_pairs[i] }
-        raw, batch_error = fetch_batch(sub_pairs, context, context_pairs:)
+        raw, batch_error, batch_attempts = fetch_batch(sub_pairs, context, context_pairs:)
         missing = []
         indices.each_with_index do |orig_idx, local_idx|
           entry = raw[local_idx]
           entry ? (state[:raw_by_index][orig_idx] = entry) : (missing << orig_idx)
         end
 
-        return batch_error unless should_bisect?(missing, batch_error, depth, state)
+        return [batch_error, batch_attempts] unless should_bisect?(missing, batch_error, depth, state)
 
         state[:bisected_chunks] = 1
         mid = missing.size / 2
-        left_err = bisect_indices(all_pairs, missing[0...mid], context_pairs, context, depth + 1, state)
-        right_err = bisect_indices(all_pairs, missing[mid..], context_pairs, context, depth + 1, state)
-        batch_error || left_err || right_err
+        [
+          [batch_error, batch_attempts],
+          bisect_indices(all_pairs, missing[0...mid], context_pairs, context, depth + 1, state),
+          bisect_indices(all_pairs, missing[mid..], context_pairs, context, depth + 1, state),
+        ].find { |err, _attempts| err } || [nil, nil]
       end
 
       private def should_bisect?(missing, batch_error, depth, state)
@@ -326,6 +329,13 @@ module SFL
         status ? RETRYABLE_HTTP_STATUSES.include?(status) : false
       end
 
+      private def fatal_non_retryable_error?(error)
+        return true if error.is_a?(LLM::StructuredClient::ConfigurationError)
+        return true if FATAL_HTTP_STATUSES.include?(http_status_from(error))
+
+        error.message.to_s.match?(/invalid model/i)
+      end
+
       # Provider adapter errors carry the HTTP status inside their
       # message ("OpenAI adapter error: {status: 400, ...}") rather than as a
       # typed attribute, so the status is read off #status when the error
@@ -345,12 +355,14 @@ module SFL
       # index-keying the response is one pipeline step; splitting it further would scatter
       # a single request/response round trip across method boundaries.
       private def fetch_batch(pairs, context, context_pairs: [])
+        attempts = { count: 0 }
         contexts = pairs.each_with_index.map do |(clause, ideational), index|
           build_context(clause, ideational, context).merge(index:)
         end
         context_clauses = context_pairs.map { |clause, ideational| build_context(clause, ideational, context) }
 
         raw = with_retries("pass_two.annotate_batch") do
+          attempts[:count] += 1
           instrumenter.instrument("pass_two.annotate_batch", clause_count: pairs.size) do
             breaker.call("pass_two.annotate_batch") do
               if context_clauses.empty?
@@ -361,17 +373,33 @@ module SFL
             end
           end
         end
-        [raw.to_h { |entry| [entry[:index], entry] }, nil]
+        [raw.to_h { |entry| [entry[:index], entry] }, nil, attempts[:count]]
       rescue *PROGRAMMER_ERRORS
         raise
       rescue => e
-        [{}, e]
+        if fatal_non_retryable_error?(e)
+          log_fatal_batch_error(e, attempts[:count])
+          raise
+        end
+
+        [{}, e, attempts[:count]]
       end
 
-      private def missing_annotation_reason(index, batch_error)
+      private def log_fatal_batch_error(error, attempt_count)
+        logger.error(
+          "pass_two fatal non-retryable error; aborting",
+          error_class: error.class,
+          status: http_status_from(error),
+          error_message: error.message,
+          attempts: attempt_count
+        )
+      end
+
+      private def missing_annotation_reason(index, batch_error, attempts: nil)
         return "No annotation returned for index #{index} — defaults applied" unless batch_error
 
-        "Pass 2 batch call failed after #{MAX_ATTEMPTS} attempt(s) " \
+        attempt_phrase = " after #{attempts} attempt(s)" if attempts
+        "Pass 2 batch call failed#{attempt_phrase} " \
           "(#{batch_error.class}: #{batch_error.message}) — defaults applied"
       end
 

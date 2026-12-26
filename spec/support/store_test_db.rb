@@ -49,7 +49,7 @@ module SFL
         db.run(<<~SQL)
           TRUNCATE clauses, ideational_payloads, interpersonal_payloads, embeddings,
                    annotation_reviews, review_queue, ingest_review_entries,
-                   collections, documents, sections, runs, models, task_models
+                   collections, documents, sections, runs
           RESTART IDENTITY CASCADE
         SQL
       end

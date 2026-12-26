@@ -1,0 +1,29 @@
+# Non-secret per-task LLM configuration for SFL Engine.
+# Override this path with SFL_MODELS_CONFIG. API keys remain in .env.
+# Supported providers: openrouter, gemini, openai, anthropic, mistral, ollama.
+# Tasks: pass_two_annotation, pass_two_grouped_annotation, context_synthesis, narrative_generation, embedding, ingest_classification, loader_drafting.
+# Optional per-task params: temperature (number or "none"), max_tokens,
+# reasoning_effort (string or "none"), seed.
+
+tasks:
+  pass_two_annotation:
+    provider: mistral
+    model: mistral-large-latest
+  pass_two_grouped_annotation:
+    provider: mistral
+    model: mistral-large-latest
+  context_synthesis:
+    provider: mistral
+    model: mistral-large-latest
+  narrative_generation:
+    provider: mistral
+    model: mistral-large-latest
+  embedding:
+    provider: ollama
+    model: embeddinggemma-2:440m
+  ingest_classification:
+    provider: ollama
+    model: embeddinggemma-2:440m
+  loader_drafting:
+    provider: mistral
+    model: mistral-large-latest

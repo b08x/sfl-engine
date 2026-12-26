@@ -20,4 +20,10 @@ RSpec.describe SFL::LLM::TaskConfig do
     expect(task_config.provider).to eq(:anthropic)
     expect(task_config.params).to eq({ temperature: 0.2 })
   end
+
+  it "accepts :config as a source" do
+    task_config = described_class.new(model: "gpt-4o-mini", source: :config)
+
+    expect(task_config.source).to eq(:config)
+  end
 end

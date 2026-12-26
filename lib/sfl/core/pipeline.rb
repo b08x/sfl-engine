@@ -251,7 +251,7 @@ module SFL
           # report_json walks every accumulated span, so logging it inside
           # annotate_batch made long multi-turn runs repeatedly serialize the
           # entire history and added avoidable work to the measured path.
-          logger.info("pass_two timing_breakdown", timing_breakdown: instrumenter.report_json) if instrumenter.respond_to?(:report_json)
+          logger.debug("pass_two timing_breakdown", timing_breakdown: instrumenter.report_json) if instrumenter.respond_to?(:report_json)
         else
           logger.error("pipeline failed", section_id:, failure: result.failure.inspect)
         end

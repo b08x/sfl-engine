@@ -8,9 +8,9 @@ RSpec.describe SFL::TUI::Program do
 
   def press(state, key) = described_class.update(state, TUISpecSupport.key(key), services)
 
-  # Facts 24-25: ratatui tabs Browse, Search, Runs, Models; no Board.
-  it "has the tabs Browse, Search, Runs and Models and no Board" do
-    expect(described_class::TABS.map { |tab| tab::TITLE }).to eq(%w[Browse Search Runs Models])
+  # Facts 24-25: ratatui tabs Browse, Search, Runs; no Board.
+  it "has the tabs Browse, Search and Runs and no Board" do
+    expect(described_class::TABS.map { |tab| tab::TITLE }).to eq(%w[Browse Search Runs])
   end
 
   it "switches tabs with the digit keys and quits with q or ctrl_c" do
@@ -87,12 +87,12 @@ RSpec.describe SFL::TUI::Program do
     help = described_class.help(state)
 
     %w[Space a Esc f e A R E o].each { |key| expect(help).to include(key) }
-    expect(help).to include("1-4 switch tab", "i ingest", "q quit")
+    expect(help).to include("1-3 switch tab", "i ingest", "q quit")
     expect(described_class.help(state.with(active: 1))).to include("/ type query")
   end
 
   it "returns each tab's first command" do
-    expect(described_class.init(services).size).to eq(3)
+    expect(described_class.init(services).size).to eq(2)
   end
 
   describe "the ingest launcher" do
@@ -148,7 +148,7 @@ RSpec.describe SFL::TUI::Program do
   it "draws the tab bar, the active tab, the status line and the help line" do
     lines = TUISpecSupport.render(width: 100, height: 12) { |frame, tui| described_class.render(state, frame, tui) }
 
-    expect(lines.first).to include("1 Browse", "2 Search", "3 Runs", "4 Models")
+    expect(lines.first).to include("1 Browse", "2 Search", "3 Runs")
     expect(lines[-3]).to include("selected: 0 sections, 0 clauses")
     expect(lines[-2]).to include("↑/↓ move")
   end

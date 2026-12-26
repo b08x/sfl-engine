@@ -31,6 +31,7 @@ module SFL
           key_moments: format_key_moments,
           reasoning_events: result.reasoning_events,
           interaction_events: result.interaction_events,
+          fallback_errors: FallbackSummary.from_clauses(result.turns.flat_map(&:clauses)),
         }.merge(profiles_key => format_speaker_profiles)
       end
       # This formatter serves both `conversation` and `documentation`

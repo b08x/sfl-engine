@@ -31,11 +31,6 @@ module SFL
       # RunLog rows, newest first, each with a `state`.
       RunsLoaded = Data.define(:rows)
 
-      # The Models tab's data: one row per task (Models::Rows.tasks), every
-      # listed model (ModelStore#list), and an optional notice from the
-      # assign or refresh that preceded the load.
-      ModelsLoaded = Data.define(:tasks, :models, :notice)
-
       # An ingest started from the launcher: in a new kitty tab, or as a
       # detached child (`detached: true`) whose run the Runs tab shows.
       Launched = Data.define(:text, :detached)

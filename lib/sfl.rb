@@ -26,7 +26,6 @@ module SFL
     "kb_annotated_doc_writer" => "KBAnnotatedDocWriter",
     "kb_annotated_doc_formatter" => "KBAnnotatedDocFormatter",
     "lm_factory" => "LMFactory",
-    "ruby_llm_catalog" => "RubyLLMCatalog",
   }.freeze
   private_constant :INFLECTIONS
 

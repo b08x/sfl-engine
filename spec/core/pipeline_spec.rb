@@ -357,5 +357,28 @@ RSpec.describe SFL::Core::Pipeline do
         expect(readability.word_count).to eq(5)
       end
     end
+
+    context "with logging and an instrumenter reporting timing JSON" do
+      subject(:instrumented_pipeline) do
+        described_class.new(pass_one:, pass_two:, ideational_extractor:, logger:, instrumenter:)
+      end
+
+      let(:logger) { instance_double(SFL::Core::Ports::Logger, debug: nil, info: nil, warn: nil, error: nil) }
+      let(:instrumenter) { instance_double(SFL::Core::Ports::TimingInstrumenter) }
+
+      before do
+        allow(instrumenter).to receive(:instrument) { |_name, **_meta, &block| block.call }
+        allow(instrumenter).to receive(:report_json).and_return('{"spans":[]}')
+      end
+
+      it "logs pass_two timing_breakdown at debug and pipeline completed at info" do
+        instrumented_pipeline.compile("The committee approved the budget.", section_id: "doc-1", store: false, embed: false)
+
+        expect(logger).to have_received(:info).with("pipeline completed", section_id: "doc-1", clause_count: 1,
+          latency_ms: kind_of(Float))
+        expect(logger).not_to have_received(:info).with("pass_two timing_breakdown", anything)
+        expect(logger).to have_received(:debug).with("pass_two timing_breakdown", timing_breakdown: '{"spans":[]}')
+      end
+    end
   end
 end

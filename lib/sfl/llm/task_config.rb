@@ -8,10 +8,10 @@ module SFL
     # `provider` is optional because RubyLLM can auto-detect it from the
     # model id; `params` holds chat-level knobs (e.g. temperature) applied
     # by ChatFactory, never read by name anywhere else. `source` says where
-    # the model came from (:env, :db or :default, Boot::TaskModelResolver)
+    # the model came from (:config, :env, :db or :default, Boot::TaskModelResolver)
     # and `env_var` names the variable when it came from env.
     class TaskConfig < ::Dry::Struct
-      SOURCES = %i[env db default].freeze
+      SOURCES = %i[config env db default].freeze
 
       attribute :model, Core::Types::String
       attribute :provider, Core::Types::Symbol.optional.default(nil)

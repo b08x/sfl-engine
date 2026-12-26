@@ -3,7 +3,7 @@
 module SFL
   module LLM
     # Composes a per-task Config + LMFactory into a ready-to-use Engine,
-    # resolving :pass_two_annotation and :pass_two_batch_annotation to
+    # resolving :pass_two_annotation and :pass_two_grouped_annotation to
     # independently-configured LMs (track decision 8).
     class EngineBuilder
       def self.call(
@@ -21,7 +21,7 @@ module SFL
             instrumenter:
           ),
           batch_clause_annotator: Annotators::BatchClauseAnnotator.new(
-            client: lm_factory.structured_client_for(:pass_two_batch_annotation, supported_parameters:, logger:),
+            client: lm_factory.structured_client_for(:pass_two_grouped_annotation, supported_parameters:, logger:),
             instrumenter:
           ),
           breaker:,

@@ -11,7 +11,9 @@ RSpec.describe SFL::Dashboard::View do
       .add_log("[WARN] first line").add_log("[INFO] last line").tick(Time.at(125))
   end
 
-  def screen(state, height: 30) = TUISpecSupport.render(width: 120, height:) { |frame, tui| described_class.render(state, frame, tui) }.join("\n")
+  def screen(state, width: 120, height: 30)
+    TUISpecSupport.render(width:, height:) { |frame, tui| described_class.render(state, frame, tui) }.join("\n")
+  end
 
   it "shows the run id, collection, models per task and elapsed time in the header (fact 47)" do
     text = screen(state)
@@ -67,5 +69,38 @@ RSpec.describe SFL::Dashboard::View do
       now: Time.at(0))
 
     expect(screen(bare)).to include("collection -", "models: -", "documents 0/0", "current -", "ETA -")
+  end
+
+  it "grows the header to show all wrapped task models at width 100 without truncation" do
+    models = [
+      "pass_two_annotation openrouter/anthropic/claude-3.5-sonnet",
+      "embedding ollama/nomic-embed-text:latest",
+      "ingest_classifier openrouter/google/gemini-2.0-flash-001",
+      "summarizer openrouter/meta-llama/llama-3.3-70b-instruct",
+    ]
+    rich = SFL::Dashboard::State.initial(run_id: "run-99", kind: "ingest", collection: "corpus",
+      models:, documents: 2, now: Time.at(0)).tick(Time.at(30))
+
+    expect(described_class.header_rows(rich, 100)).to be > 4
+
+    text = screen(rich, width: 100, height: 30)
+    models.each do |entry|
+      task, model_id = entry.split(" ", 2)
+      expect(text).to include(task)
+      expect(text).to include(model_id)
+    end
+  end
+
+  it "enforces a minimum header height of 4 and caps header growth on short terminals" do
+    expect(described_class.header_rows(state, 120)).to eq(4)
+
+    many_models = (1..8).map { |n| "task_#{n} openrouter/provider/very-long-model-name-version-#{n}" }
+    crowded = SFL::Dashboard::State.initial(run_id: "run-short", kind: "ingest", collection: "corpus",
+      models: many_models, documents: 1, now: Time.at(0)).add_log("[ERROR] pass_two batch failed")
+
+    text = screen(crowded, width: 100, height: 15)
+    expect(text).to include("Ingest", "Annotation", "Ctrl-C stop gracefully")
+    expect(text.lines.first(5).join).not_to include("Ingest")
+    expect(text.lines[5..].join).to include("Ingest")
   end
 end
